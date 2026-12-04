@@ -1,0 +1,525 @@
+<!-- ========================================================================
+     TAB 1: TỔNG HỢP PHÒNG KINH DOANH (Biểu đồ + 4 Table kéo xuống đồng bộ)
+     ======================================================================== -->
+<div x-show="activeTab === 'pkd'" x-transition.opacity class="space-y-6">
+
+  <!-- Hàng 3 biểu đồ minh họa: Trái (Xu hướng PTTB theo ngày) | Giữa (Cơ cấu HCM/Tỉnh) | Phải (Cơ cấu tình trạng HĐ) -->
+  <section class="grid grid-cols-1 gap-5 xl:grid-cols-12 animate-fade-up">
+    <!-- Trái: Xu hướng PTTB theo ngày -->
+    <div @mousemove="trackSpotlight($event)" class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card xl:col-span-4">
+      <div class="mb-3 flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-brand-900">Xu hướng PTTB theo ngày</h3>
+          <p class="text-xs text-slate-500">Diễn biến theo Ngày tạo HĐ</p>
+        </div>
+        <span class="rounded-lg bg-accent-50 px-2.5 py-1 text-[11px] font-semibold text-accent-700" x-text="dateColumns.length + ' ngày'"></span>
+      </div>
+      <div class="relative h-64 w-full">
+        <canvas id="chartDailyLine"></canvas>
+      </div>
+    </div>
+
+    <!-- Giữa: Biểu đồ tròn Cơ cấu HCM / Tỉnh -->
+    <div @mousemove="trackSpotlight($event)" class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card xl:col-span-4">
+      <div class="mb-3 flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-brand-900">Cơ cấu HCM / Tỉnh</h3>
+          <p class="text-xs text-slate-500">Theo mã CN Quản lý</p>
+        </div>
+        <span class="rounded-lg bg-positive-50 px-2.5 py-1 text-[11px] font-semibold text-positive-700" x-text="fmtPct(kpi.hcm_ratio) + ' HCM'"></span>
+      </div>
+      <div class="relative h-64 w-full">
+        <canvas id="chartHcmProvince"></canvas>
+      </div>
+    </div>
+
+    <!-- Phải: Biểu đồ tròn Cơ cấu tình trạng HĐ -->
+    <div @mousemove="trackSpotlight($event)" class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card xl:col-span-4">
+      <div class="mb-3 flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold text-brand-900">Cơ cấu tình trạng HĐ</h3>
+          <p class="text-xs text-slate-500">HĐ Đã Online / Bình thường / Đã chấm dứt</p>
+        </div>
+        <span class="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700" x-text="filters.product"></span>
+      </div>
+      <div class="relative h-64 w-full">
+        <canvas id="chartContractStatus"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 1: PTTB THEO PHÒNG KINH DOANH CỦA TỪNG CHI NHÁNH
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white">1</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB theo Phòng Kinh Doanh của từng chi nhánh</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Tỉ lệ hoàn thành = HĐ bình thường / Kế hoạch. Cột ngày tính tổng PTTB mọi tình trạng theo Ngày tạo HĐ.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+          <input type="checkbox" x-model="showBranchSubtotals" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-700" />
+          <span>Hiện tổng chi nhánh</span>
+        </label>
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.pkd1.search"
+            placeholder="Tìm chi nhánh, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'pkd_table1')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'pkd_table1')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('pkd1', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">
+              Chi nhánh <span x-text="sortIcon('pkd1', 'branch_code')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'pkd_code')" class="sticky-col-2 min-w-[165px] cursor-pointer px-3 py-3 text-left">
+              Phòng KD <span x-text="sortIcon('pkd1', 'pkd_code')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'plan')" class="cursor-pointer px-3 py-3 text-right">
+              Kế hoạch <span x-text="sortIcon('pkd1', 'plan')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">
+              Tổng PTTB <span x-text="sortIcon('pkd1', 'total_pttb')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'completion_rate')" class="min-w-[155px] cursor-pointer px-3 py-3 text-left">
+              Tỉ lệ hoàn thành <span x-text="sortIcon('pkd1', 'completion_rate')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'online_count')" class="cursor-pointer px-3 py-3 text-right">
+              HĐ online <span x-text="sortIcon('pkd1', 'online_count')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'normal_count')" class="cursor-pointer px-3 py-3 text-right">
+              HĐ bình thường <span x-text="sortIcon('pkd1', 'normal_count')"></span>
+            </th>
+            <th @click="toggleSort('pkd1', 'terminated_count')" class="cursor-pointer px-3 py-3 text-right">
+              HĐ chấm dứt <span x-text="sortIcon('pkd1', 'terminated_count')"></span>
+            </th>
+            <template x-for="d in dateColumns" :key="'pkd1-h-' + d">
+              <th @click="toggleSort('pkd1', 'daily.' + d)" class="cursor-pointer px-2.5 py-3 text-right">
+                <span x-text="fmtDateShort(d)"></span>
+                <span x-text="sortIcon('pkd1', 'daily.' + d)"></span>
+              </th>
+            </template>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPkdDisplayRows('pkd1', pkdTables.table1)" :key="'pkd1-r-' + idx">
+            <tr
+              :class="row.row_type === 'subtotal'
+                ? 'bg-accent-50/90 font-bold text-brand-950 border-y border-accent-200/80'
+                : (idx % 2 === 0 ? 'bg-white hover:bg-brand-50/40' : 'bg-slate-50/40 hover:bg-brand-50/40')"
+              class="transition-colors"
+            >
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900 whitespace-nowrap" x-text="row.row_type === 'subtotal' ? ('Tổng ' + row.branch_code) : row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5 whitespace-nowrap">
+                <span
+                  x-show="row.row_type !== 'subtotal'"
+                  class="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800"
+                  x-text="row.pkd_code"
+                ></span>
+                <span x-show="row.row_type === 'subtotal'" class="text-[11px] font-semibold text-accent-700">Tổng chi nhánh</span>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.plan)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5">
+                <div class="flex items-center gap-2">
+                  <div class="w-20 progress-track">
+                    <div
+                      class="progress-fill"
+                      :class="rateBarClass(row.completion_rate)"
+                      :style="'width:' + Math.min(100, Math.max(0, row.completion_rate)) + '%'"
+                    ></div>
+                  </div>
+                  <span
+                    :class="rateBadgeClass(row.completion_rate)"
+                    class="inline-flex min-w-[50px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums"
+                    x-text="fmtPct(row.completion_rate)"
+                  ></span>
+                </div>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-sky-700 font-medium" x-text="fmtInt(row.online_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-positive-700 font-semibold" x-text="fmtInt(row.normal_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-rose-600 font-medium" x-text="fmtInt(row.terminated_count)"></td>
+              <template x-for="d in dateColumns" :key="'pkd1-c-' + idx + '-' + d">
+                <td
+                  :class="(row.daily && row.daily[d] > 0) ? 'text-slate-800 font-semibold' : 'text-slate-300'"
+                  class="px-2.5 py-2.5 text-right tabular-nums"
+                  x-text="(row.daily && row.daily[d]) ? row.daily[d] : 0"
+                ></td>
+              </template>
+            </tr>
+          </template>
+          <tr x-show="getPkdDisplayRows('pkd1', pkdTables.table1).length === 0">
+            <td :colspan="8 + dateColumns.length" class="px-4 py-8 text-center text-slate-400">
+              Không có dữ liệu phù hợp với bộ lọc hiện tại.
+            </td>
+          </tr>
+        </tbody>
+
+        <tfoot x-show="pkdTables.table1 && pkdTables.table1.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3 text-brand-700" x-text="pkdTables.table1?.totals?.pkd_code || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.plan)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3">
+              <div class="flex items-center gap-2">
+                <div class="w-20 progress-track">
+                  <div
+                    class="progress-fill"
+                    :class="rateBarClass(pkdTables.table1?.totals?.completion_rate || 0)"
+                    :style="'width:' + Math.min(100, pkdTables.table1?.totals?.completion_rate || 0) + '%'"
+                  ></div>
+                </div>
+                <span class="font-bold tabular-nums" x-text="fmtPct(pkdTables.table1?.totals?.completion_rate)"></span>
+              </div>
+            </td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.online_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.normal_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.terminated_count)"></td>
+            <template x-for="d in dateColumns" :key="'pkd1-t-' + d">
+              <td class="px-2.5 py-3 text-right tabular-nums" x-text="pkdTables.table1?.totals?.daily?.[d] ?? 0"></td>
+            </template>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 2: PTTB BÁN TRONG HCM VÀ BÁN TỈNH THEO TỪNG PHÒNG KD
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-accent-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-accent-600 text-xs font-bold text-white">2</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB bán trong HCM và bán tỉnh theo từng Phòng KD</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">CN Quản lý bắt đầu bằng HCM_ tính là bán HCM; còn lại quy đổi tên tỉnh từ Bảng mã tỉnh. Bấm mở rộng để xem toàn bộ tỉnh.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+          <input type="checkbox" x-model="showBranchSubtotals" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-700" />
+          <span>Hiện tổng chi nhánh</span>
+        </label>
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.pkd2.search"
+            placeholder="Tìm PKD, tên tỉnh..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'pkd_table2')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'pkd_table2')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('pkd2', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('pkd2', 'branch_code')"></span></th>
+            <th @click="toggleSort('pkd2', 'pkd_code')" class="sticky-col-2 min-w-[165px] cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('pkd2', 'pkd_code')"></span></th>
+            <th @click="toggleSort('pkd2', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('pkd2', 'total_pttb')"></span></th>
+            <th @click="toggleSort('pkd2', 'hcm_count')" class="cursor-pointer px-3 py-3 text-right">PTTB bán HCM <span x-text="sortIcon('pkd2', 'hcm_count')"></span></th>
+            <th @click="toggleSort('pkd2', 'hcm_pct')" class="cursor-pointer px-3 py-3 text-right">% HCM <span x-text="sortIcon('pkd2', 'hcm_pct')"></span></th>
+            <th @click="toggleSort('pkd2', 'province_count')" class="cursor-pointer px-3 py-3 text-right">PTTB bán Tỉnh <span x-text="sortIcon('pkd2', 'province_count')"></span></th>
+            <th @click="toggleSort('pkd2', 'province_pct')" class="cursor-pointer px-3 py-3 text-right">% Tỉnh <span x-text="sortIcon('pkd2', 'province_pct')"></span></th>
+            <th class="min-w-[260px] px-3 py-3 text-left">TOP tỉnh bán nhiều nhất & Chi tiết</th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPkdDisplayRows('pkd2', pkdTables.table2)" :key="'pkd2-r-' + idx">
+            <tr
+              :class="row.row_type === 'subtotal'
+                ? 'bg-accent-50/90 font-bold text-brand-950 border-y border-accent-200/80'
+                : (idx % 2 === 0 ? 'bg-white hover:bg-brand-50/40' : 'bg-slate-50/40 hover:bg-brand-50/40')"
+              class="transition-colors"
+            >
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900 whitespace-nowrap" x-text="row.row_type === 'subtotal' ? ('Tổng ' + row.branch_code) : row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5 whitespace-nowrap">
+                <span x-show="row.row_type !== 'subtotal'" class="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span>
+                <span x-show="row.row_type === 'subtotal'" class="text-[11px] font-semibold text-accent-700">Tổng chi nhánh</span>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-brand-700" x-text="fmtInt(row.hcm_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-brand-600" x-text="fmtPct(row.hcm_pct)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-accent-700" x-text="fmtInt(row.province_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-accent-600" x-text="fmtPct(row.province_pct)"></td>
+              <td class="px-3 py-2.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <template x-if="row.top_province">
+                    <span class="inline-flex items-center gap-1 rounded-full bg-accent-50 px-2.5 py-0.5 font-semibold text-accent-700 ring-1 ring-accent-200">
+                      <span x-text="row.top_province.name"></span>
+                      <span class="rounded-full bg-accent-600 px-1.5 text-[10px] text-white" x-text="row.top_province.count"></span>
+                    </span>
+                  </template>
+                  <template x-if="!row.top_province">
+                    <span class="text-slate-400">Không có bán tỉnh</span>
+                  </template>
+
+                  <button
+                    x-show="row.all_provinces && row.all_provinces.length > 1"
+                    type="button"
+                    @click="toggleProvinceExpand('pkd_' + row.branch_code + '_' + row.pkd_code)"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
+                  >
+                    <span x-text="expandedProvinces['pkd_' + row.branch_code + '_' + row.pkd_code] ? 'Thu gọn' : ('Xem ' + row.all_provinces.length + ' tỉnh')"></span>
+                  </button>
+                </div>
+
+                <!-- Danh sách tất cả các tỉnh khi bấm mở rộng -->
+                <div
+                  x-show="expandedProvinces['pkd_' + row.branch_code + '_' + row.pkd_code]"
+                  x-transition
+                  class="mt-2 flex flex-wrap gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 p-2"
+                >
+                  <template x-for="p in row.all_provinces" :key="row.branch_code + '-' + row.pkd_code + '-' + p.code">
+                    <span class="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[11px] text-slate-700 shadow-sm ring-1 ring-slate-200/70">
+                      <span x-text="p.name"></span>
+                      <span class="font-bold text-brand-800" x-text="p.count"></span>
+                    </span>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="getPkdDisplayRows('pkd2', pkdTables.table2).length === 0">
+            <td colspan="8" class="px-4 py-8 text-center text-slate-400">
+              Không có dữ liệu phù hợp với bộ lọc hiện tại.
+            </td>
+          </tr>
+        </tbody>
+
+        <tfoot x-show="pkdTables.table2 && pkdTables.table2.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3 text-brand-700" x-text="pkdTables.table2?.totals?.pkd_code || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table2?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table2?.totals?.hcm_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table2?.totals?.hcm_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table2?.totals?.province_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table2?.totals?.province_pct)"></td>
+            <td class="px-3 py-3">
+              <span x-show="pkdTables.table2?.totals?.top_province" x-text="'TOP toàn khu vực: ' + (pkdTables.table2?.totals?.top_province?.name || '') + ' (' + (pkdTables.table2?.totals?.top_province?.count || 0) + ' HĐ)'"></span>
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 3: PTTB THEO HÌNH THỨC TRẢ TRƯỚC / TRẢ SAU
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-700 text-xs font-bold text-white">3</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB theo hình thức trả trước / trả sau</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Căn cứ cột "Số tháng trả trước". Ô để trống được quy đổi thành 1 tháng (Trả sau / kỳ 1 tháng).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+          <input type="checkbox" x-model="showBranchSubtotals" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-700" />
+          <span>Hiện tổng chi nhánh</span>
+        </label>
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.pkd3.search"
+            placeholder="Tìm chi nhánh, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'pkd_table3')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'pkd_table3')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('pkd3', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('pkd3', 'branch_code')"></span></th>
+            <th @click="toggleSort('pkd3', 'pkd_code')" class="sticky-col-2 min-w-[165px] cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('pkd3', 'pkd_code')"></span></th>
+            <th @click="toggleSort('pkd3', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('pkd3', 'total_pttb')"></span></th>
+            <template x-for="m in prepaidColumns" :key="'pkd3-h-' + m">
+              <th @click="toggleSort('pkd3', 'months.' + m)" class="cursor-pointer px-3 py-3 text-right">
+                <span x-text="m === 1 ? '1 tháng (Trả sau)' : (m + ' tháng')"></span>
+                <span x-text="sortIcon('pkd3', 'months.' + m)"></span>
+              </th>
+            </template>
+            <th @click="toggleSort('pkd3', 'prepaid_count')" class="cursor-pointer px-3 py-3 text-right">Tổng trả trước <span x-text="sortIcon('pkd3', 'prepaid_count')"></span></th>
+            <th @click="toggleSort('pkd3', 'prepaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả trước <span x-text="sortIcon('pkd3', 'prepaid_pct')"></span></th>
+            <th @click="toggleSort('pkd3', 'postpaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả sau <span x-text="sortIcon('pkd3', 'postpaid_pct')"></span></th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPkdDisplayRows('pkd3', pkdTables.table3)" :key="'pkd3-r-' + idx">
+            <tr
+              :class="row.row_type === 'subtotal'
+                ? 'bg-accent-50/90 font-bold text-brand-950 border-y border-accent-200/80'
+                : (idx % 2 === 0 ? 'bg-white hover:bg-brand-50/40' : 'bg-slate-50/40 hover:bg-brand-50/40')"
+              class="transition-colors"
+            >
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900 whitespace-nowrap" x-text="row.row_type === 'subtotal' ? ('Tổng ' + row.branch_code) : row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5 whitespace-nowrap">
+                <span x-show="row.row_type !== 'subtotal'" class="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span>
+                <span x-show="row.row_type === 'subtotal'" class="text-[11px] font-semibold text-accent-700">Tổng chi nhánh</span>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <template x-for="m in prepaidColumns" :key="'pkd3-c-' + idx + '-' + m">
+                <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtInt(row.months?.[String(m)] ?? 0)"></td>
+              </template>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-positive-700" x-text="fmtInt(row.prepaid_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums">
+                <span class="rounded-full bg-positive-50 px-2 py-0.5 font-bold text-positive-700" x-text="fmtPct(row.prepaid_pct)"></span>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums">
+                <span class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600" x-text="fmtPct(row.postpaid_pct)"></span>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="getPkdDisplayRows('pkd3', pkdTables.table3).length === 0">
+            <td :colspan="6 + prepaidColumns.length" class="px-4 py-8 text-center text-slate-400">
+              Không có dữ liệu phù hợp với bộ lọc hiện tại.
+            </td>
+          </tr>
+        </tbody>
+
+        <tfoot x-show="pkdTables.table3 && pkdTables.table3.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3 text-brand-700" x-text="pkdTables.table3?.totals?.pkd_code || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table3?.totals?.total_pttb)"></td>
+            <template x-for="m in prepaidColumns" :key="'pkd3-t-' + m">
+              <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table3?.totals?.months?.[String(m)] ?? 0)"></td>
+            </template>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table3?.totals?.prepaid_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table3?.totals?.prepaid_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table3?.totals?.postpaid_pct)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 4: PTTB THEO DOANH THU
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-positive-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-positive-600 text-xs font-bold text-white">4</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB theo doanh thu từng Phòng KD</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Tổng Tiền hòa mạng, tổng Số tiền trả trước, tổng doanh thu và doanh thu bình quân/HĐ (đơn vị: VNĐ).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">
+          <input type="checkbox" x-model="showBranchSubtotals" class="h-3.5 w-3.5 rounded border-slate-300 text-brand-700" />
+          <span>Hiện tổng chi nhánh</span>
+        </label>
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.pkd4.search"
+            placeholder="Tìm chi nhánh, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'pkd_table4')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'pkd_table4')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('pkd4', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('pkd4', 'branch_code')"></span></th>
+            <th @click="toggleSort('pkd4', 'pkd_code')" class="sticky-col-2 min-w-[165px] cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('pkd4', 'pkd_code')"></span></th>
+            <th @click="toggleSort('pkd4', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('pkd4', 'total_pttb')"></span></th>
+            <th @click="toggleSort('pkd4', 'install_fee')" class="cursor-pointer px-3 py-3 text-right">Tổng Tiền hòa mạng <span x-text="sortIcon('pkd4', 'install_fee')"></span></th>
+            <th @click="toggleSort('pkd4', 'prepaid_amount')" class="cursor-pointer px-3 py-3 text-right">Tổng Tiền trả trước <span x-text="sortIcon('pkd4', 'prepaid_amount')"></span></th>
+            <th @click="toggleSort('pkd4', 'total_revenue')" class="cursor-pointer px-3 py-3 text-right">Tổng doanh thu <span x-text="sortIcon('pkd4', 'total_revenue')"></span></th>
+            <th @click="toggleSort('pkd4', 'avg_revenue')" class="cursor-pointer px-3 py-3 text-right">Doanh thu BQ / HĐ <span x-text="sortIcon('pkd4', 'avg_revenue')"></span></th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPkdDisplayRows('pkd4', pkdTables.table4)" :key="'pkd4-r-' + idx">
+            <tr
+              :class="row.row_type === 'subtotal'
+                ? 'bg-accent-50/90 font-bold text-brand-950 border-y border-accent-200/80'
+                : (idx % 2 === 0 ? 'bg-white hover:bg-brand-50/40' : 'bg-slate-50/40 hover:bg-brand-50/40')"
+              class="transition-colors"
+            >
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900 whitespace-nowrap" x-text="row.row_type === 'subtotal' ? ('Tổng ' + row.branch_code) : row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5 whitespace-nowrap">
+                <span x-show="row.row_type !== 'subtotal'" class="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span>
+                <span x-show="row.row_type === 'subtotal'" class="text-[11px] font-semibold text-accent-700">Tổng chi nhánh</span>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.install_fee)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.prepaid_amount)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-positive-700" x-text="fmtVnd(row.total_revenue)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-brand-800" x-text="fmtVnd(row.avg_revenue)"></td>
+            </tr>
+          </template>
+          <tr x-show="getPkdDisplayRows('pkd4', pkdTables.table4).length === 0">
+            <td colspan="7" class="px-4 py-8 text-center text-slate-400">
+              Không có dữ liệu phù hợp với bộ lọc hiện tại.
+            </td>
+          </tr>
+        </tbody>
+
+        <tfoot x-show="pkdTables.table4 && pkdTables.table4.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3 text-brand-700" x-text="pkdTables.table4?.totals?.pkd_code || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table4?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(pkdTables.table4?.totals?.install_fee)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(pkdTables.table4?.totals?.prepaid_amount)"></td>
+            <td class="px-3 py-3 text-right tabular-nums text-positive-700" x-text="fmtVnd(pkdTables.table4?.totals?.total_revenue)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(pkdTables.table4?.totals?.avg_revenue)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+</div>

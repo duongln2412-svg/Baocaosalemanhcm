@@ -1,0 +1,210 @@
+"""REST API cung cấp dữ liệu báo cáo, làm mới cache và xuất Excel/CSV."""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import List, Optional
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+
+from app.config import get_settings
+from app.models.schemas import (
+    DashboardMeta,
+    DashboardPayload,
+    ProductType,
+    UploadBatchResponse,
+    UploadItemResult,
+)
+from app.services.analytics import build_dashboard_payload, build_meta, build_status
+from app.services.cache import TTLCache
+from app.services.exporter import export_csv_bytes, export_excel_bytes
+from app.services.sheets_loader import GoogleSheetsLoader, LoadedDataset
+from app.services.sheets_uploader import (
+    clear_staged_contracts,
+    get_staged_csv_bytes,
+    sync_contracts_upload,
+)
+
+router = APIRouter(prefix="/api", tags=["Báo cáo Kinh doanh API"])
+
+_settings = get_settings()
+_loader = GoogleSheetsLoader(_settings)
+_cache: TTLCache[LoadedDataset] = TTLCache(ttl_seconds=_settings.cache_ttl_seconds)
+
+
+def get_dataset(force_refresh: bool = False) -> LoadedDataset:
+    """Lấy bộ dữ liệu từ cache 5 phút hoặc tải lại trực tiếp từ Google Sheets."""
+    return _cache.get_or_load(_loader.load, force_refresh=force_refresh)
+
+
+def _parse_branches(branches: Optional[str]) -> List[str]:
+    if not branches:
+        return []
+    return [b.strip().upper() for b in branches.split(",") if b.strip()]
+
+
+@router.get("/meta", response_model=DashboardMeta)
+def api_meta() -> DashboardMeta:
+    """Trả về danh sách chi nhánh, khoảng ngày mặc định và trạng thái nguồn dữ liệu."""
+    dataset = get_dataset(force_refresh=False)
+    return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)
+
+
+@router.get("/dashboard", response_model=DashboardPayload)
+def api_dashboard(
+    product: ProductType = Query(default="INT", description="Sản phẩm: INT hoặc FPL"),
+    branches: Optional[str] = Query(default=None, description="Danh sách chi nhánh ngăn cách bởi dấu phẩy"),
+    date_from: Optional[date] = Query(default=None, description="Từ ngày (YYYY-MM-DD)"),
+    date_to: Optional[date] = Query(default=None, description="Đến ngày (YYYY-MM-DD)"),
+) -> DashboardPayload:
+    """Trả về toàn bộ KPI, 4 bảng Tab Phòng KD, 5 bảng Tab Saleman và biểu đồ theo bộ lọc."""
+    dataset = get_dataset(force_refresh=False)
+    return build_dashboard_payload(
+        dataset=dataset,
+        product=product,
+        branches=_parse_branches(branches),
+        date_from=date_from,
+        date_to=date_to,
+        cache_ttl_seconds=_cache.ttl_seconds,
+    )
+
+
+@router.post("/refresh", response_model=DashboardMeta)
+def api_refresh() -> DashboardMeta:
+    """Xóa cache hiện tại và tải mới ngay lập tức từ Google Sheets."""
+    dataset = get_dataset(force_refresh=True)
+    return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)
+
+
+@router.get("/export/excel")
+def api_export_excel(
+    table: str = Query(default="all", description="Mã bảng cần xuất hoặc 'all'"),
+    product: ProductType = Query(default="INT"),
+    branches: Optional[str] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+) -> Response:
+    """Xuất file Excel (.xlsx) theo đúng bộ lọc đang áp dụng."""
+    dataset = get_dataset(force_refresh=False)
+    payload = build_dashboard_payload(
+        dataset=dataset,
+        product=product,
+        branches=_parse_branches(branches),
+        date_from=date_from,
+        date_to=date_to,
+        cache_ttl_seconds=_cache.ttl_seconds,
+    )
+    try:
+        content = export_excel_bytes(payload, table_key=table)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    filename = f"BaoCaoKinhDoanh_{product}_{table}_{payload.date_from}_{payload.date_to}.xlsx"
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/export/csv")
+def api_export_csv(
+    table: str = Query(..., description="Mã bảng cần xuất CSV (VD: pkd_table1, sm_table5)"),
+    product: ProductType = Query(default="INT"),
+    branches: Optional[str] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+) -> Response:
+    """Xuất file CSV (UTF-8 BOM) cho một bảng cụ thể."""
+    dataset = get_dataset(force_refresh=False)
+    payload = build_dashboard_payload(
+        dataset=dataset,
+        product=product,
+        branches=_parse_branches(branches),
+        date_from=date_from,
+        date_to=date_to,
+        cache_ttl_seconds=_cache.ttl_seconds,
+    )
+    try:
+        content = export_csv_bytes(payload, table_key=table)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    filename = f"BaoCaoKinhDoanh_{product}_{table}_{payload.date_from}_{payload.date_to}.csv"
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/upload", response_model=UploadBatchResponse)
+async def api_upload_contracts(
+    file_int: Optional[UploadFile] = File(default=None, description="File dữ liệu Data INT (.xlsx/.xls/.csv)"),
+    file_fpl: Optional[UploadFile] = File(default=None, description="File dữ liệu Data FPL (.xlsx/.xls/.csv)"),
+) -> UploadBatchResponse:
+    """Upload Data INT (gid=1845055220) và/hoặc Data FPL (gid=754259086), lọc trùng giữ chi tiết mới nhất và đồng bộ."""
+    uploads: List[tuple[ProductType, UploadFile]] = []
+    if file_int is not None and file_int.filename:
+        uploads.append(("INT", file_int))
+    if file_fpl is not None and file_fpl.filename:
+        uploads.append(("FPL", file_fpl))
+
+    if not uploads:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng chọn ít nhất 1 file Dữ liệu Data INT hoặc Dữ liệu Data FPL để tải lên.",
+        )
+
+    results: List[UploadItemResult] = []
+    for prod, uf in uploads:
+        raw_bytes = await uf.read()
+        try:
+            res = sync_contracts_upload(
+                settings=_settings,
+                product=prod,
+                file_bytes=raw_bytes,
+                filename=uf.filename or f"data_{prod.lower()}.xlsx",
+            )
+            results.append(UploadItemResult(**res))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"[Data {prod}] {exc}") from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"[Data {prod}] Lỗi khi xử lý upload & đồng bộ: {exc}",
+            ) from exc
+
+    # Xóa cache và tải lại dữ liệu mới nhất ngay lập tức
+    dataset = get_dataset(force_refresh=True)
+    return UploadBatchResponse(
+        results=results,
+        status=build_status(dataset, cache_ttl_seconds=_cache.ttl_seconds),
+    )
+
+
+@router.get("/upload/staged/{product}/download")
+def api_download_staged(product: ProductType) -> Response:
+    """Tải file CSV (UTF-8 BOM) đã gộp và lọc trùng của Data INT hoặc Data FPL."""
+    content = get_staged_csv_bytes(product)
+    if content is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Hiện không có file dữ liệu tạm đã lọc trùng cho Data {product}.",
+        )
+    gid = _settings.gid_sales_int if product == "INT" else _settings.gid_sales_fpl
+    filename = f"Data_{product}_gid_{gid}_DaLocTrung.csv"
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.delete("/upload/staged/{product}", response_model=DashboardMeta)
+def api_clear_staged(product: ProductType) -> DashboardMeta:
+    """Xóa bản dữ liệu upload tạm local của Data INT hoặc Data FPL và tải lại từ Google Sheets."""
+    clear_staged_contracts(product)
+    dataset = get_dataset(force_refresh=True)
+    return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)

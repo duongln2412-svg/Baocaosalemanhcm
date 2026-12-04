@@ -1,0 +1,865 @@
+/**
+ * Dashboard Báo cáo Kinh doanh — Tương tác Alpine.js, Sorting, Search,
+ * Pagination, Spotlight Hover, KPI Count-Up Animation & Chart.js
+ */
+
+// Giữ instance Chart.js ngoài reactive Proxy của Alpine để tránh lỗi xung đột Proxy
+const _chartInstances = {};
+
+function businessDashboard() {
+  return {
+    // Điều hướng & UI state
+    activeTab: 'pkd',
+    sidebarOpen: false,
+    salemanMenuExpanded: true,
+    branchDropdownOpen: false,
+    showBranchSubtotals: true,
+    initialized: false,
+    loading: false,
+    refreshing: false,
+    activePreset: 'month',
+    expandedProvinces: {},
+
+    // Trạng thái Upload Data INT / Data FPL
+    uploadPanelOpen: false,
+    uploading: false,
+    uploadFiles: { int: null, fpl: null },
+    dragOver: { int: false, fpl: false },
+    uploadResults: [],
+
+    toast: { visible: false, message: '', type: 'info', timer: null },
+
+    // Dữ liệu nguồn & siêu dữ liệu
+    availableBranches: [],
+    metaDefaults: { date_from: '', date_to: '' },
+    status: {
+      mode: 'demo',
+      is_demo: true,
+      last_loaded_at: null,
+      warnings: [],
+      error_message: null,
+      record_counts: {},
+      staged_products: [],
+    },
+
+    // Bộ lọc đang áp dụng và bộ lọc nháp trên form
+    filters: {
+      branches: [],
+      date_from: '',
+      date_to: '',
+      product: 'INT',
+    },
+    draftFilters: {
+      branches: [],
+      date_from: '',
+      date_to: '',
+      product: 'INT',
+    },
+
+    datePresets: [
+      { id: 'today', label: 'Hôm nay' },
+      { id: 'week', label: 'Tuần này' },
+      { id: 'month', label: 'Tháng này' },
+      { id: 'prev_month', label: 'Tháng trước' },
+    ],
+
+    // Dữ liệu payload từ FastAPI
+    dateColumns: [],
+    prepaidColumns: [1],
+    packageColumns: [],
+    kpi: {
+      total_pttb: 0,
+      total_plan: 0,
+      completion_rate: 0,
+      online_count: 0,
+      normal_count: 0,
+      terminated_count: 0,
+      hcm_total: 0,
+      hcm_ratio: 0,
+      province_total: 0,
+      total_revenue: 0,
+    },
+    animatedKpi: {
+      total_pttb: 0,
+      total_plan: 0,
+      completion_rate: 0,
+      online_count: 0,
+      normal_count: 0,
+      terminated_count: 0,
+      hcm_total: 0,
+    },
+    pkdTables: {},
+    salemanTables: {},
+    chartsData: {},
+
+    // Trạng thái sort / search / phân trang độc lập cho từng bảng (9 bảng)
+    tableState: {
+      pkd1: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
+      pkd2: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
+      pkd3: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
+      pkd4: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
+      sm1: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
+      sm2: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
+      sm3: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
+      sm4: { search: '', sortKey: 'total_revenue', sortDir: 'desc', page: 1, pageSize: 25 },
+      sm5: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
+    },
+
+    // =========================================================================
+    // KHỞI TẠO & GỌI API
+    // =========================================================================
+    async init() {
+      await this.loadMeta();
+      await this.fetchDashboard();
+      this.initialized = true;
+    },
+
+    async loadMeta() {
+      try {
+        const res = await fetch('/api/meta');
+        if (!res.ok) throw new Error('Không thể tải siêu dữ liệu');
+        const meta = await res.json();
+        this.availableBranches = meta.branches || [];
+        this.status = meta.status || this.status;
+        this.metaDefaults = {
+          date_from: meta.default_date_from,
+          date_to: meta.default_date_to,
+        };
+        if (!this.filters.date_from) {
+          this.filters.date_from = meta.default_date_from;
+          this.filters.date_to = meta.default_date_to;
+          this.draftFilters.date_from = meta.default_date_from;
+          this.draftFilters.date_to = meta.default_date_to;
+        }
+      } catch (err) {
+        this.showToast('Lỗi tải cấu hình ban đầu: ' + err.message, 'error');
+      }
+    },
+
+    buildQueryParams() {
+      const params = new URLSearchParams();
+      params.set('product', this.filters.product);
+      if (this.filters.branches && this.filters.branches.length > 0) {
+        params.set('branches', this.filters.branches.join(','));
+      }
+      if (this.filters.date_from) params.set('date_from', this.filters.date_from);
+      if (this.filters.date_to) params.set('date_to', this.filters.date_to);
+      return params;
+    },
+
+    async fetchDashboard() {
+      this.loading = true;
+      try {
+        const params = this.buildQueryParams();
+        const res = await fetch('/api/dashboard?' + params.toString());
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.detail || 'Lỗi tải dữ liệu báo cáo');
+        }
+        const data = await res.json();
+        this.dateColumns = data.date_columns || [];
+        this.prepaidColumns = data.prepaid_columns || [1];
+        this.packageColumns = data.package_columns || [];
+        this.kpi = data.kpi || this.kpi;
+        this.pkdTables = data.pkd_tables || {};
+        this.salemanTables = data.saleman_tables || {};
+        this.chartsData = data.charts || {};
+        this.status = data.status || this.status;
+
+        // Reset trang về 1 cho các bảng saleman khi đổi bộ lọc
+        ['sm1', 'sm2', 'sm3', 'sm4', 'sm5'].forEach((k) => {
+          this.tableState[k].page = 1;
+        });
+
+        this.animateKpiCounters();
+        this.$nextTick(() => this.renderCharts());
+      } catch (err) {
+        this.showToast(err.message || 'Không thể tải báo cáo', 'error');
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async applyFilters() {
+      this.branchDropdownOpen = false;
+      this.filters = {
+        branches: [...this.draftFilters.branches],
+        date_from: this.draftFilters.date_from,
+        date_to: this.draftFilters.date_to,
+        product: this.draftFilters.product,
+      };
+      await this.fetchDashboard();
+    },
+
+    async resetFilters() {
+      this.branchDropdownOpen = false;
+      this.activePreset = 'month';
+      this.draftFilters = {
+        branches: [],
+        date_from: this.metaDefaults.date_from,
+        date_to: this.metaDefaults.date_to,
+        product: 'INT',
+      };
+      this.filters = { ...this.draftFilters, branches: [] };
+      Object.keys(this.tableState).forEach((k) => {
+        this.tableState[k].search = '';
+        this.tableState[k].page = 1;
+      });
+      await this.fetchDashboard();
+      this.showToast('Đã đặt lại bộ lọc về mặc định.');
+    },
+
+    async refreshData() {
+      this.refreshing = true;
+      try {
+        const res = await fetch('/api/refresh', { method: 'POST' });
+        if (!res.ok) throw new Error('Làm mới dữ liệu thất bại');
+        const meta = await res.json();
+        this.availableBranches = meta.branches || this.availableBranches;
+        this.status = meta.status || this.status;
+        await this.fetchDashboard();
+        this.showToast('Đã tải lại dữ liệu mới nhất từ Google Sheets!');
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      } finally {
+        this.refreshing = false;
+      }
+    },
+
+    // =========================================================================
+    // UPLOAD & ĐỒNG BỘ DATA INT / DATA FPL (LỌC TRÙNG GIỮ MỚI NHẤT)
+    // =========================================================================
+    onSelectUploadFile(kind, event) {
+      const file = event?.target?.files?.[0] || null;
+      if (!file) return;
+      this.uploadFiles[kind] = file;
+    },
+
+    onDropUploadFile(kind, event) {
+      this.dragOver[kind] = false;
+      const file = event?.dataTransfer?.files?.[0] || null;
+      if (!file) return;
+      this.uploadFiles[kind] = file;
+    },
+
+    clearUploadFile(kind) {
+      this.uploadFiles[kind] = null;
+      const inputId = kind === 'int' ? 'inputUploadInt' : 'inputUploadFpl';
+      const el = document.getElementById(inputId);
+      if (el) el.value = '';
+    },
+
+    async submitUploads() {
+      if (!this.uploadFiles.int && !this.uploadFiles.fpl) {
+        this.showToast('Vui lòng chọn ít nhất 1 file Data INT hoặc Data FPL.', 'error');
+        return;
+      }
+
+      this.uploading = true;
+      this.uploadResults = [];
+      try {
+        const formData = new FormData();
+        if (this.uploadFiles.int) formData.append('file_int', this.uploadFiles.int);
+        if (this.uploadFiles.fpl) formData.append('file_fpl', this.uploadFiles.fpl);
+
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || 'Upload & đồng bộ dữ liệu thất bại');
+        }
+
+        this.uploadResults = data.results || [];
+        if (data.status) this.status = data.status;
+
+        // Cập nhật lại meta (khoảng ngày mới nếu file có ngày mới hơn) rồi tải lại Dashboard
+        const metaRes = await fetch('/api/meta');
+        if (metaRes.ok) {
+          const meta = await metaRes.json();
+          this.availableBranches = meta.branches || this.availableBranches;
+          this.status = meta.status || this.status;
+          this.metaDefaults = {
+            date_from: meta.default_date_from,
+            date_to: meta.default_date_to,
+          };
+          if (meta.default_date_to && (!this.filters.date_to || meta.default_date_to > this.filters.date_to)) {
+            this.filters.date_to = meta.default_date_to;
+            this.draftFilters.date_to = meta.default_date_to;
+          }
+          if (meta.default_date_from && (!this.filters.date_from || meta.default_date_from < this.filters.date_from)) {
+            this.filters.date_from = meta.default_date_from;
+            this.draftFilters.date_from = meta.default_date_from;
+          }
+        }
+
+        this.clearUploadFile('int');
+        this.clearUploadFile('fpl');
+        await this.fetchDashboard();
+
+        const allSynced = this.uploadResults.every((r) => r.synced_to_sheets);
+        this.showToast(
+          allSynced
+            ? 'Đã lọc trùng và đồng bộ trực tiếp lên Google Sheets!'
+            : 'Đã lọc trùng và cập nhật dữ liệu mới nhất lên Dashboard!'
+        );
+      } catch (err) {
+        this.showToast(err.message || 'Lỗi khi upload dữ liệu', 'error');
+      } finally {
+        this.uploading = false;
+      }
+    },
+
+    async clearStaged(product) {
+      try {
+        const res = await fetch(`/api/upload/staged/${product}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Không thể xóa dữ liệu tạm');
+        const meta = await res.json();
+        this.availableBranches = meta.branches || this.availableBranches;
+        this.status = meta.status || this.status;
+        this.uploadResults = this.uploadResults.filter((r) => r.product !== product);
+        await this.fetchDashboard();
+        this.showToast(`Đã xóa dữ liệu tạm Data ${product} và tải lại từ Google Sheets.`);
+      } catch (err) {
+        this.showToast(err.message, 'error');
+      }
+    },
+
+    fmtBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    },
+
+    // =========================================================================
+    // ĐIỀU HƯỚNG TAB & PRESET THỜI GIAN
+    // =========================================================================
+    selectTab(tab) {
+      this.activeTab = tab;
+      this.sidebarOpen = false;
+      this.$nextTick(() => this.renderCharts());
+    },
+
+    async selectSalemanBranch(branch) {
+      this.activeTab = 'saleman';
+      this.sidebarOpen = false;
+      const list = branch ? [branch] : [];
+      this.draftFilters.branches = [...list];
+      this.filters.branches = [...list];
+      await this.fetchDashboard();
+    },
+
+    applyDatePreset(presetId) {
+      this.activePreset = presetId;
+      const toIso = (d) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      };
+
+      const now = new Date();
+      let fromDate = new Date(now);
+      let toDate = new Date(now);
+
+      if (presetId === 'today') {
+        // Hôm nay
+      } else if (presetId === 'week') {
+        const dayOfWeek = now.getDay();
+        const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+        fromDate.setDate(now.getDate() - diffToMonday);
+      } else if (presetId === 'month') {
+        fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      } else if (presetId === 'prev_month') {
+        fromDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        toDate = new Date(now.getFullYear(), now.getMonth(), 0);
+      }
+
+      this.draftFilters.date_from = toIso(fromDate);
+      this.draftFilters.date_to = toIso(toDate);
+      this.applyFilters();
+    },
+
+    branchSelectionLabel() {
+      const sel = this.draftFilters.branches || [];
+      if (sel.length === 0 || sel.length === this.availableBranches.length) {
+        return 'Tất cả chi nhánh (' + this.availableBranches.length + ')';
+      }
+      if (sel.length <= 3) return sel.join(', ');
+      return `${sel.slice(0, 2).join(', ')} +${sel.length - 2} CN`;
+    },
+
+    // =========================================================================
+    // XUẤT EXCEL / CSV
+    // =========================================================================
+    exportFile(format, tableKey) {
+      const params = this.buildQueryParams();
+      params.set('table', tableKey);
+      const url = `/api/export/${format}?` + params.toString();
+      window.location.href = url;
+      this.showToast(`Đang tải file ${format.toUpperCase()}...`);
+    },
+
+    // =========================================================================
+    // SẮP XẾP, TÌM KIẾM, PHÂN TRANG CHO 9 BẢNG
+    // =========================================================================
+    getValueByPath(obj, path) {
+      if (!obj || !path) return '';
+      return path.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : 0), obj);
+    },
+
+    toggleSort(tableId, key) {
+      const st = this.tableState[tableId];
+      if (st.sortKey === key) {
+        st.sortDir = st.sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        st.sortKey = key;
+        st.sortDir = ['branch_code', 'pkd_code', 'saleman_name', 'seniority'].includes(key) ? 'asc' : 'desc';
+      }
+      st.page = 1;
+    },
+
+    sortIcon(tableId, key) {
+      const st = this.tableState[tableId];
+      if (st.sortKey !== key) return '↕';
+      return st.sortDir === 'asc' ? '↑' : '↓';
+    },
+
+    getProcessedRows(tableId, rows) {
+      const st = this.tableState[tableId];
+      const q = (st.search || '').trim().toLowerCase();
+      let list = Array.isArray(rows) ? [...rows] : [];
+
+      if (q) {
+        list = list.filter((r) => {
+          const hay = [
+            r.branch_code,
+            r.pkd_code,
+            r.saleman_name,
+            r.seniority,
+            r.top_province?.name,
+            ...(r.all_provinces || []).map((p) => p.name),
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        });
+      }
+
+      if (st.sortKey) {
+        const dir = st.sortDir === 'asc' ? 1 : -1;
+        list.sort((a, b) => {
+          const va = this.getValueByPath(a, st.sortKey);
+          const vb = this.getValueByPath(b, st.sortKey);
+          if (typeof va === 'number' && typeof vb === 'number') {
+            return (va - vb) * dir;
+          }
+          return String(va).localeCompare(String(vb), 'vi', { numeric: true }) * dir;
+        });
+      }
+      return list;
+    },
+
+    // Các bảng Tab Phòng KD (1, 2, 3, 4) hỗ trợ chèn dòng tổng cộng theo từng chi nhánh
+    getPkdDisplayRows(tableId, tableObj) {
+      const baseRows = this.getProcessedRows(tableId, tableObj?.rows || []);
+      const st = this.tableState[tableId];
+      const subtotals = tableObj?.branch_subtotals || {};
+      const shouldGroup =
+        this.showBranchSubtotals &&
+        !st.search.trim() &&
+        (st.sortKey === 'branch_code' || st.sortKey === 'pkd_code');
+
+      if (!shouldGroup) return baseRows;
+
+      const output = [];
+      for (let i = 0; i < baseRows.length; i++) {
+        const current = baseRows[i];
+        output.push(current);
+        const next = baseRows[i + 1];
+        if (!next || next.branch_code !== current.branch_code) {
+          if (subtotals[current.branch_code]) {
+            output.push(subtotals[current.branch_code]);
+          }
+        }
+      }
+      return output;
+    },
+
+    getPagedRows(tableId, rows) {
+      const processed = this.getProcessedRows(tableId, rows);
+      const st = this.tableState[tableId];
+      const start = (st.page - 1) * st.pageSize;
+      return processed.slice(start, start + st.pageSize);
+    },
+
+    totalPages(tableId, rows) {
+      const total = this.getProcessedRows(tableId, rows).length;
+      return Math.max(1, Math.ceil(total / this.tableState[tableId].pageSize));
+    },
+
+    prevPage(tableId) {
+      if (this.tableState[tableId].page > 1) this.tableState[tableId].page -= 1;
+    },
+
+    nextPage(tableId, rows) {
+      const maxP = this.totalPages(tableId, rows);
+      if (this.tableState[tableId].page < maxP) this.tableState[tableId].page += 1;
+    },
+
+    paginationSummary(tableId, rows) {
+      const total = this.getProcessedRows(tableId, rows).length;
+      if (total === 0) return 'Không có bản ghi nào';
+      const st = this.tableState[tableId];
+      const from = (st.page - 1) * st.pageSize + 1;
+      const to = Math.min(total, st.page * st.pageSize);
+      return `Hiển thị ${from}–${to} trong tổng số ${total} bản ghi`;
+    },
+
+    toggleProvinceExpand(key) {
+      this.expandedProvinces[key] = !this.expandedProvinces[key];
+    },
+
+    // =========================================================================
+    // HIỆU ỨNG ACETERNITY UI (Spotlight & KPI Counter Animation)
+    // =========================================================================
+    trackSpotlight(event) {
+      const card = event.currentTarget;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mouse-x', `${event.clientX - rect.left}px`);
+      card.style.setProperty('--mouse-y', `${event.clientY - rect.top}px`);
+    },
+
+    animateKpiCounters() {
+      const keys = [
+        'total_pttb',
+        'total_plan',
+        'completion_rate',
+        'online_count',
+        'normal_count',
+        'terminated_count',
+        'hcm_total',
+      ];
+      const startVals = {};
+      const endVals = {};
+      keys.forEach((k) => {
+        startVals[k] = Number(this.animatedKpi[k] || 0);
+        endVals[k] = Number(this.kpi[k] || 0);
+      });
+
+      const duration = 520;
+      const startTime = performance.now();
+
+      const step = (now) => {
+        const progress = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        keys.forEach((k) => {
+          const val = startVals[k] + (endVals[k] - startVals[k]) * eased;
+          this.animatedKpi[k] = k === 'completion_rate' ? Number(val.toFixed(1)) : Math.round(val);
+        });
+        if (progress < 1) {
+          requestAnimationFrame(step);
+        }
+      };
+      requestAnimationFrame(step);
+    },
+
+    showToast(message, type = 'info') {
+      if (this.toast.timer) clearTimeout(this.toast.timer);
+      this.toast.message = message;
+      this.toast.type = type;
+      this.toast.visible = true;
+      this.toast.timer = setTimeout(() => {
+        this.toast.visible = false;
+      }, 3200);
+    },
+
+    // =========================================================================
+    // BIỂU ĐỒ CHART.JS
+    // =========================================================================
+    destroyChart(id) {
+      if (_chartInstances[id]) {
+        _chartInstances[id].destroy();
+        delete _chartInstances[id];
+      }
+    },
+
+    renderCharts() {
+      if (typeof Chart === 'undefined') return;
+      Chart.defaults.font.family = '"Be Vietnam Pro", system-ui, sans-serif';
+      Chart.defaults.color = '#475569';
+
+      const draw = () => {
+        if (this.activeTab === 'pkd') {
+          this.renderDailyLineChart();
+          this.renderHcmProvinceChart();
+          this.renderContractStatusChart();
+        } else {
+          this.renderTopSalemenChart();
+        }
+      };
+
+      draw();
+      // Đảm bảo Chart.js tính đúng kích thước sau khi Alpine x-transition hoàn tất
+      setTimeout(() => {
+        Object.values(_chartInstances).forEach((inst) => {
+          if (inst && typeof inst.resize === 'function') inst.resize();
+        });
+      }, 120);
+    },
+
+    renderDailyLineChart() {
+      const ctx = document.getElementById('chartDailyLine');
+      if (!ctx || !this.chartsData.daily_line) return;
+      this.destroyChart('dailyLine');
+      const d = this.chartsData.daily_line;
+      const labels = Array.from(d.labels || []);
+      _chartInstances.dailyLine = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Tổng PTTB',
+              data: Array.from(d.pttb || []),
+              borderColor: '#0F2A5F',
+              backgroundColor: 'rgba(29, 78, 216, 0.12)',
+              fill: true,
+              tension: 0.3,
+              borderWidth: 2.5,
+              pointRadius: 5,
+              pointHoverRadius: 7,
+              pointBackgroundColor: '#0F2A5F',
+            },
+            {
+              label: 'HĐ bình thường',
+              data: Array.from(d.normal || []),
+              borderColor: '#16A34A',
+              backgroundColor: 'transparent',
+              tension: 0.3,
+              borderWidth: 2.2,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: '#16A34A',
+            },
+            {
+              label: 'HĐ đã online',
+              data: Array.from(d.online || []),
+              borderColor: '#F97316',
+              borderDash: [4, 4],
+              backgroundColor: 'transparent',
+              tension: 0.3,
+              borderWidth: 2.2,
+              pointRadius: 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: '#F97316',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+          scales: {
+            y: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+            x: { grid: { display: false } },
+          },
+        },
+      });
+    },
+
+    renderHcmProvinceChart() {
+      const ctx = document.getElementById('chartHcmProvince');
+      if (!ctx || !this.chartsData.hcm_province_pie) return;
+      this.destroyChart('hcmPie');
+      const d = this.chartsData.hcm_province_pie;
+      const labels = Array.from(d.labels || []);
+      const values = Array.from(d.values || []).map((v) => Number(v || 0));
+      const total = values.reduce((a, b) => a + b, 0);
+      _chartInstances.hcmPie = new Chart(ctx, {
+        type: 'pie',
+        data: {
+          labels: labels.map((lbl, idx) => {
+            const pct = total > 0 ? ((values[idx] / total) * 100).toFixed(1) : '0.0';
+            return `${lbl}: ${values[idx].toLocaleString('vi-VN')} (${pct}%)`;
+          }),
+          datasets: [
+            {
+              data: values,
+              backgroundColor: ['#0F2A5F', '#F97316'],
+              hoverOffset: 8,
+              borderWidth: 2,
+              borderColor: '#FFFFFF',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: (item) => {
+                  const val = Number(item.raw || 0);
+                  const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
+                  return `${labels[item.dataIndex]}: ${val.toLocaleString('vi-VN')} HĐ (${pct}%)`;
+                },
+              },
+            },
+          },
+        },
+      });
+    },
+
+    renderContractStatusChart() {
+      const ctx = document.getElementById('chartContractStatus');
+      if (!ctx || !this.chartsData.contract_status_pie) return;
+      this.destroyChart('contractStatusPie');
+      const d = this.chartsData.contract_status_pie;
+      const labels = Array.from(d.labels || []);
+      const values = Array.from(d.values || []).map((v) => Number(v || 0));
+      const total = values.reduce((a, b) => a + b, 0);
+      _chartInstances.contractStatusPie = new Chart(ctx, {
+        type: 'pie',
+        data: {
+          labels: labels.map((lbl, idx) => {
+            const pct = total > 0 ? ((values[idx] / total) * 100).toFixed(1) : '0.0';
+            return `${lbl}: ${values[idx].toLocaleString('vi-VN')} (${pct}%)`;
+          }),
+          datasets: [
+            {
+              data: values,
+              backgroundColor: ['#0284C7', '#16A34A', '#E11D48'],
+              hoverOffset: 8,
+              borderWidth: 2,
+              borderColor: '#FFFFFF',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: (item) => {
+                  const val = Number(item.raw || 0);
+                  const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
+                  return `${labels[item.dataIndex]}: ${val.toLocaleString('vi-VN')} HĐ (${pct}%)`;
+                },
+              },
+            },
+          },
+        },
+      });
+    },
+
+    renderTopSalemenChart() {
+      const ctx = document.getElementById('chartTopSalemen');
+      if (!ctx || !this.chartsData.top_salemen_bar) return;
+      this.destroyChart('topSalemen');
+      const d = this.chartsData.top_salemen_bar;
+      _chartInstances.topSalemen = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: Array.from(d.labels || []),
+          datasets: [
+            {
+              label: 'Tổng PTTB',
+              data: Array.from(d.pttb || []),
+              backgroundColor: 'rgba(15, 42, 95, 0.88)',
+              borderRadius: 6,
+            },
+            {
+              label: 'HĐ bình thường',
+              data: Array.from(d.normal || []),
+              backgroundColor: 'rgba(22, 163, 74, 0.85)',
+              borderRadius: 6,
+            },
+            {
+              label: 'Kế hoạch',
+              data: Array.from(d.plan || []),
+              backgroundColor: 'rgba(249, 115, 22, 0.38)',
+              borderColor: '#EA580C',
+              borderWidth: 1.5,
+              borderRadius: 6,
+            },
+          ],
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+          scales: {
+            x: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+            y: { grid: { display: false }, ticks: { font: { size: 11 } } },
+          },
+        },
+      });
+    },
+
+    // =========================================================================
+    // ĐỊNH DẠNG SỐ, NGÀY, TIỀN VNĐ & MÀU PROGRESS BAR
+    // =========================================================================
+    fmtInt(val) {
+      const num = Number(val || 0);
+      return num.toLocaleString('vi-VN');
+    },
+
+    fmtVnd(val) {
+      const num = Math.round(Number(val || 0));
+      return num.toLocaleString('vi-VN') + ' ₫';
+    },
+
+    fmtPct(val) {
+      const num = Number(val || 0);
+      return num.toFixed(1) + '%';
+    },
+
+    fmtDateShort(iso) {
+      if (!iso || iso.length < 10) return iso || '';
+      return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+    },
+
+    fmtDateVN(iso) {
+      if (!iso || iso.length < 10) return '—';
+      return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+    },
+
+    formatDateTime(isoStr) {
+      if (!isoStr) return '—';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '—';
+      return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    },
+
+    // Quy tắc màu tỉ lệ hoàn thành: xanh lá ≥100%, cam 70–99%, đỏ nhạt <70%
+    rateBarClass(rate) {
+      const r = Number(rate || 0);
+      if (r >= 100) return 'bg-positive-500';
+      if (r >= 70) return 'bg-accent-500';
+      return 'bg-rose-400';
+    },
+
+    rateBadgeClass(rate) {
+      const r = Number(rate || 0);
+      if (r >= 100) return 'bg-positive-100 text-positive-700';
+      if (r >= 70) return 'bg-accent-100 text-accent-700';
+      return 'bg-rose-100 text-rose-600';
+    },
+
+    rateTextClass(rate) {
+      const r = Number(rate || 0);
+      if (r >= 100) return 'text-positive-700';
+      if (r >= 70) return 'text-accent-600';
+      return 'text-rose-500';
+    },
+  };
+}

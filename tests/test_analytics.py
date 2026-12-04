@@ -1,0 +1,581 @@
+"""Kiểm thử đơn vị cho các quy tắc nghiệp vụ cốt lõi của Dashboard Báo cáo Kinh doanh."""
+
+from __future__ import annotations
+
+import io
+from datetime import date
+from pathlib import Path
+
+import openpyxl
+import pandas as pd
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.services.analytics import build_dashboard_payload
+from app.services.exporter import export_csv_bytes, export_excel_bytes
+from app.services.sheets_loader import (
+    GoogleSheetsLoader,
+    LoadedDataset,
+    normalize_contracts_df,
+    normalize_plan_summary,
+    normalize_province_map,
+    normalize_saleman_plan,
+    parse_branch_and_pkd,
+    parse_vietnamese_number,
+    parse_vnd_amount,
+    rows_to_dataframe,
+)
+from app.services.sheets_uploader import (
+    merge_and_deduplicate_contracts,
+    parse_uploaded_file,
+)
+
+
+def test_parse_branch_and_pkd() -> None:
+    assert parse_branch_and_pkd("SG01B1") == ("SG01", "SG01B1", 1)
+    assert parse_branch_and_pkd(" sg02b2 ") == ("SG02", "SG02B2", 2)
+    assert parse_branch_and_pkd("TCDTB1") == ("TCDT", "TCDTB1", 1)
+    assert parse_branch_and_pkd("TCĐTB1") == ("TCDT", "TCDTB1", 1)
+    assert parse_branch_and_pkd("", "sg16") == ("SG16", "SG16B0", None)
+
+
+def test_parse_vietnamese_number() -> None:
+    assert parse_vietnamese_number("1,250,000") == 1250000.0
+    assert parse_vietnamese_number("1.250.000 VNĐ") == 1250000.0
+    assert parse_vietnamese_number("") == 0.0
+    assert parse_vietnamese_number(None) == 0.0
+    # Đơn vị nghìn đồng từ Google Sheets (300 -> 300.000đ, 299 -> 299.000đ) nhưng giữ nguyên 1.000.000đ
+    assert parse_vnd_amount("300") == 300000.0
+    assert parse_vnd_amount("299") == 299000.0
+    assert parse_vnd_amount("612") == 612000.0
+    assert parse_vnd_amount("1,000,000") == 1000000.0
+    assert parse_vnd_amount("300.000") == 300000.0
+    assert parse_vnd_amount("") == 0.0
+
+
+def test_business_rules_end_to_end() -> None:
+    """Kiểm chứng toàn bộ quy tắc: PTTB, tình trạng, tỉ lệ hoàn thành, HCM/tỉnh, trả trước, doanh thu, khử trùng."""
+    warnings: list[str] = []
+
+    raw_contracts = pd.DataFrame(
+        [
+            {
+                "CN Quản lý": "HCM_01",
+                "CN Bán": "SG01",
+                "Phòng kinh doanh": "SG01B1",
+                "Gói dịch vụ": "Giga",
+                "Hợp đồng": "HD001",
+                "Tình trạng": "Bình thường",
+                "Ngày tạo HĐ": "01/12/2026",
+                "Ngày Online": "02/12/2026",
+                "Ngày hủy dịch vụ": "",
+                "Acc nhân viên bán": "Nguyễn Văn A",
+                "Mã Nhân viên": "NV01",
+                "Tiền hòa mạng": "299,000",
+                "Số tháng trả trước": "6",
+                "Số tiền trả trước": "1,080,000",
+            },
+            {
+                # Dòng trùng mã HĐ HD001 -> phải bị loại bỏ
+                "CN Quản lý": "HCM_01",
+                "CN Bán": "SG01",
+                "Phòng kinh doanh": "SG01B1",
+                "Gói dịch vụ": "Giga",
+                "Hợp đồng": "HD001",
+                "Tình trạng": "Bình thường",
+                "Ngày tạo HĐ": "01/12/2026",
+                "Ngày Online": "02/12/2026",
+                "Ngày hủy dịch vụ": "",
+                "Acc nhân viên bán": "Nguyễn Văn A",
+                "Mã Nhân viên": "NV01",
+                "Tiền hòa mạng": "299,000",
+                "Số tháng trả trước": "6",
+                "Số tiền trả trước": "1,080,000",
+            },
+            {
+                # Bán tỉnh, ô số tháng trả trước trống -> quy đổi 1 tháng (trả sau), tình trạng chấm dứt
+                "CN Quản lý": "BDG",
+                "CN Bán": "SG01",
+                "Phòng kinh doanh": "SG01B1",
+                "Gói dịch vụ": "Sky",
+                "Hợp đồng": "HD002",
+                "Tình trạng": "Đã chấm dứt",
+                "Ngày tạo HĐ": "02/12/2026",
+                "Ngày Online": "",
+                "Ngày hủy dịch vụ": "03/12/2026",
+                "Acc nhân viên bán": "Nguyễn Văn A",
+                "Mã Nhân viên": "NV01",
+                "Tiền hòa mạng": "300,000",
+                "Số tháng trả trước": "",
+                "Số tiền trả trước": "0",
+            },
+        ]
+    )
+
+    plan_summary = normalize_plan_summary(
+        pd.DataFrame([{"Chi nhánh": "SG01", "Phòng Kinh Doanh": "SG01B1", "Kế hoạch INT": 2, "Kế hoạch FPL": 1}])
+    )
+    saleman_plan = normalize_saleman_plan(
+        pd.DataFrame(
+            [
+                {
+                    "Chi nhánh": "SG01",
+                    "Phòng KD": "SG01B1",
+                    "Tên IBB theo inside": "Nguyễn Văn A",
+                    "Thâm niên": "1 năm",
+                    "Kế hoạch INT": 2,
+                    "Kế hoạch FPL": 1,
+                }
+            ]
+        )
+    )
+    province_map = normalize_province_map(pd.DataFrame([{"Mã CNQL": "BDG", "Tên tỉnh": "Bình Dương"}]))
+    contracts_df = normalize_contracts_df(raw_contracts, "INT", warnings)
+
+    assert len(contracts_df) == 2  # Đã loại bỏ 1 dòng trùng HD001
+
+    dataset = LoadedDataset(
+        plan_summary=plan_summary,
+        saleman_plan=saleman_plan,
+        sales_int=contracts_df,
+        sales_fpl=contracts_df.iloc[0:0],
+        province_map=province_map,
+        mode="test",
+    )
+
+    payload = build_dashboard_payload(
+        dataset=dataset,
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 3),
+    )
+
+    # Kiểm tra KPI
+    assert payload.kpi.total_pttb == 2
+    assert payload.kpi.total_plan == 2
+    assert payload.kpi.normal_count == 1
+    assert payload.kpi.online_count == 1
+    assert payload.kpi.terminated_count == 1
+    # Tỉ lệ hoàn thành = HĐ bình thường (1) / Kế hoạch (2) = 50.0%
+    assert payload.kpi.completion_rate == 50.0
+    assert payload.kpi.hcm_total == 1
+    assert payload.kpi.province_total == 1
+    assert payload.kpi.total_revenue == 1679000.0
+
+    # Kiểm tra quy đổi tỉnh ở Table 2 PKD
+    pkd_t2 = payload.pkd_tables["table2"]["rows"][0]
+    assert pkd_t2["top_province"]["name"] == "Bình Dương"
+    assert pkd_t2["top_province"]["count"] == 1
+
+    # Kiểm tra trả trước / trả sau (ô trống = 1 tháng)
+    pkd_t3 = payload.pkd_tables["table3"]["rows"][0]
+    assert pkd_t3["months"]["1"] == 1
+    assert pkd_t3["months"]["6"] == 1
+    assert pkd_t3["prepaid_pct"] == 50.0
+    assert pkd_t3["postpaid_pct"] == 50.0
+
+    # Kiểm tra xuất Excel và CSV không lỗi
+    xlsx_bytes = export_excel_bytes(payload, table_key="all")
+    assert len(xlsx_bytes) > 1000
+    csv_bytes = export_csv_bytes(payload, table_key="sm_table5")
+    assert "Giga" in csv_bytes.decode("utf-8")
+
+
+def test_demo_loader_and_export() -> None:
+    settings = Settings(data_source_mode="demo")
+    dataset = GoogleSheetsLoader(settings).load()
+    payload = build_dashboard_payload(dataset, product="INT")
+    assert payload.kpi.total_pttb > 0
+    assert len(payload.pkd_tables["table1"]["rows"]) > 0
+    assert len(payload.saleman_tables["table5"]["rows"]) > 0
+
+
+def test_gid_171964806_col_g_and_ten_ibb_multiline_header() -> None:
+    """Kiểm tra lấy kế hoạch PKD từ cột G (index 6) của gid=171964806 và cột 'Tên IBB\\n(theo inside)'."""
+    raw_sheet_rows = [
+        ["BẢNG TỔNG HỢP KẾ HOẠCH THÁNG 12", "", "", "", "", "", "", ""],
+        ["STT", "Vùng", "Chi nhánh", "Phòng Kinh Doanh", "Trưởng phòng", "Nhân sự", "Chỉ tiêu tháng", "Ghi chú"],
+        ["1", "V5", "SG01", "SG01B1", "Anh A", "5", "85", ""],
+        ["2", "V5", "", "SG01B2", "Chị B", "4", "70", ""],
+        ["", "", "Tổng SG01", "", "", "9", "155", ""],
+        ["", "", "SG02", "", "", "6", "100", "Dòng tổng CN không có PKD"],
+        ["3", "V5", "SG02", "SG02B1", "Anh C", "6", "100", ""],
+    ]
+    raw_df = rows_to_dataframe(raw_sheet_rows)
+    plan_df = normalize_plan_summary(raw_df)
+
+    plan_map = {(r["branch_code"], r["pkd_code"]): int(r["plan_int"]) for _, r in plan_df.iterrows()}
+    assert plan_map == {
+        ("SG01", "SG01B1"): 85,
+        ("SG01", "SG01B2"): 70,
+        ("SG02", "SG02B1"): 100,
+    }
+
+    # Kiểm tra header có xuống dòng 'Tên IBB\n(theo inside)' và khớp với Acc nhân viên bán
+    saleman_raw = rows_to_dataframe(
+        [
+            ["BÁO CÁO NHÂN SỰ SG01", "", "", "", ""],
+            ["Phòng KD", "Tên IBB\n(theo inside)", "Thâm niên", "Kế hoạch INT", "Kế hoạch FPL"],
+            ["B1", "Trần Minh Tuấn (tuan_tm1)", "2 năm", "25", "10"],
+        ]
+    )
+    sm_plan = normalize_saleman_plan(saleman_raw, default_branch="SG01")
+    assert len(sm_plan) == 1
+    assert sm_plan.iloc[0]["branch_code"] == "SG01"
+    assert sm_plan.iloc[0]["pkd_code"] == "SG01B1"
+    assert sm_plan.iloc[0]["saleman_name"] == "Trần Minh Tuấn (tuan_tm1)"
+    assert sm_plan.iloc[0]["plan_int"] == 25
+    assert sm_plan.iloc[0]["plan_fpl"] == 10
+
+    contracts = normalize_contracts_df(
+        pd.DataFrame(
+            [
+                {
+                    "CN Quản lý": "HCM_01",
+                    "CN Bán": "SG01",
+                    "Phòng kinh doanh": "SG01B1",
+                    "Gói dịch vụ": "Giga",
+                    "Hợp đồng": "HD9001",
+                    "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "02/12/2026",
+                    "Ngày Online": "02/12/2026",
+                    "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "tuan_tm1",
+                    "Mã Nhân viên": "",
+                    "Tiền hòa mạng": "299000",
+                    "Số tháng trả trước": "6",
+                    "Số tiền trả trước": "1080000",
+                }
+            ]
+        ),
+        "INT",
+        [],
+    )
+    payload = build_dashboard_payload(
+        LoadedDataset(
+            plan_summary=plan_df,
+            saleman_plan=sm_plan,
+            sales_int=contracts,
+            sales_fpl=contracts.iloc[0:0],
+            province_map={},
+            mode="test",
+        ),
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 3),
+    )
+    sm_rows = payload.saleman_tables["table1"]["rows"]
+    assert len(sm_rows) == 1
+    assert sm_rows[0]["saleman_name"] == "Trần Minh Tuấn (tuan_tm1)"
+    assert sm_rows[0]["total_pttb"] == 1
+    assert sm_rows[0]["plan"] == 25
+
+
+def test_real_sheet_two_row_header_mdy_dates_and_hcm_branch_mapping() -> None:
+    """Kiểm tra header 2 dòng (gid=171964806), ngày M/D/YYYY, và quy đổi HCM_01 + Phòng kinh doanh 4 -> SG01B4."""
+    plan_rows = [
+        ["Chi nhánh", "Phòng Kinh Doanh", "Nhân sự", "", "", "", "Kế hoạch Tháng 12", ""],
+        ["", "", "13+", "7-12", "Dưới = 6T", "Tổng nhân sự", "Kế hoạch INT", "Kế hoạch FPL"],
+        ["SG01", "SG01B4", "5", "0", "1", "6", "327", "178"],
+        ["", "Tổng", "5", "0", "1", "6", "327", "178"],
+        ["TCDT", "TCDTB1", "9", "1", "4", "14", "890", "623"],
+        ["Tổng Cộng", "", "14", "1", "5", "20", "1217", "801"],
+    ]
+    plan_df = normalize_plan_summary(rows_to_dataframe(plan_rows))
+    assert len(plan_df) == 2
+    assert int(plan_df.loc[plan_df["pkd_code"] == "SG01B4", "plan_int"].iloc[0]) == 327
+    assert int(plan_df.loc[plan_df["pkd_code"] == "TCDTB1", "plan_fpl"].iloc[0]) == 623
+
+    # Bảng mã tỉnh không có tiêu đề dòng đầu (như gid=269859099)
+    prov_df = rows_to_dataframe([["AGA", "An Giang"], ["BDA", "Bình Dương"]])
+    prov_map = normalize_province_map(prov_df)
+    assert prov_map["AGA"] == "An Giang"
+    assert prov_map["BDA"] == "Bình Dương"
+
+    # Hợp đồng ngày M/D/YYYY + CN Bán dạng HCM_01 / HCM_TCDT + Phòng kinh doanh dạng chữ
+    contracts = normalize_contracts_df(
+        pd.DataFrame(
+            [
+                {
+                    "CN Quản lý": "BDG",
+                    "CN Bán": "HCM_01",
+                    "Phòng kinh doanh": "Phòng kinh doanh 4",
+                    "Gói dịch vụ": "Giga",
+                    "Hợp đồng": "BDABK5382",
+                    "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/1/2026",
+                    "Ngày Online": "12/2/2026",
+                    "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "HCM.Nhungpy",
+                    "Mã Nhân viên": "1001",
+                    "Tiền hòa mạng": "300.000",
+                    "Số tháng trả trước": "",
+                    "Số tiền trả trước": "",
+                },
+                {
+                    "CN Quản lý": "HCM_01",
+                    "CN Bán": "HCM_TCDT",
+                    "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Sky",
+                    "Hợp đồng": "SGAFZ5919",
+                    "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/2/2026",
+                    "Ngày Online": "12/3/2026",
+                    "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "HCM.Loctp5",
+                    "Mã Nhân viên": "1002",
+                    "Tiền hòa mạng": "300.000",
+                    "Số tháng trả trước": "6",
+                    "Số tiền trả trước": "1.080.000",
+                },
+            ]
+        ),
+        "INT",
+        [],
+    )
+    assert set(contracts["branch_code"]) == {"SG01", "TCDT"}
+    assert set(contracts["pkd_code"]) == {"SG01B4", "TCDTB1"}
+    assert contracts["created_dt"].dt.strftime("%Y-%m-%d").tolist() == ["2026-12-01", "2026-12-02"]
+
+    payload = build_dashboard_payload(
+        LoadedDataset(
+            plan_summary=plan_df,
+            saleman_plan=normalize_saleman_plan(pd.DataFrame()),
+            sales_int=contracts,
+            sales_fpl=contracts.iloc[0:0],
+            province_map=prov_map,
+            mode="test",
+        ),
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 3),
+    )
+    assert payload.kpi.total_pttb == 2
+    assert payload.kpi.total_plan == 1217
+    assert payload.pkd_tables["table2"]["totals"]["top_province"]["name"] == "Bình Dương"
+
+
+def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
+    """Kiểm tra gom Phòng CUS/Kỹ thuật/Giao dịch và HCM_ECOM/HNI_ECOM/KhácBO/HCMBO vào 'Ecom + Dịch thuật + Prepaid'."""
+    plan_df = normalize_plan_summary(
+        pd.DataFrame(
+            [
+                {"Chi nhánh": "SG01", "Phòng Kinh Doanh": "SG01B1", "Kế hoạch INT": 10, "Kế hoạch FPL": 5},
+                {"Chi nhánh": "SG01", "Phòng Kinh Doanh": "Ecom + Dịch thuật + Prepaid", "Kế hoạch INT": 20, "Kế hoạch FPL": 0},
+                {"Chi nhánh": "SG08", "Phòng Kinh Doanh": "Ecom + Dịch thuật + Prepaid", "Kế hoạch INT": 15, "Kế hoạch FPL": 0},
+            ]
+        )
+    )
+    contracts = normalize_contracts_df(
+        pd.DataFrame(
+            [
+                # Phòng kỹ thuật thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kỹ thuật",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "HD_KT1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "12/1/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_kt", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                # Phòng CUS thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
+                {
+                    "CN Quản lý": "BDG", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng CUS",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "HD_CUS1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_cus", "Mã Nhân viên": "2",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "6", "Số tiền trả trước": "1.080.000",
+                },
+                # Quay giao dich / Phòng giao dịch thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng giao dịch",
+                    "Gói dịch vụ": "Sky", "Hợp đồng": "HD_GD1", "Tình trạng": "Đã chấm dứt hợp đồng",
+                    "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "12/2/2026",
+                    "Acc nhân viên bán": "nv_gd", "Mã Nhân viên": "3",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                # HCM_ECOM có CN Quản lý = HCM_01 -> Ecom + Dịch thuật + Prepaid của SG01
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_ECOM", "Phòng kinh doanh": "Phòng kinh doanh 2",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "HD_ECOM1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "12/2/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_ecom", "Mã Nhân viên": "4",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                # HNI_ECOM, KhácBO, HCMBO có CN Quản lý = HCM_08 -> Ecom + Dịch thuật + Prepaid của SG08
+                {
+                    "CN Quản lý": "HCM_08", "CN Bán": "HNI_ECOM", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "HD_HNI1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_hni", "Mã Nhân viên": "5",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                {
+                    "CN Quản lý": "HCM_08", "CN Bán": "KhácBO", "Phòng kinh doanh": "",
+                    "Gói dịch vụ": "Sky", "Hợp đồng": "HD_KBO1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_kbo", "Mã Nhân viên": "6",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                {
+                    "CN Quản lý": "HCM_08", "CN Bán": "HCMBO", "Phòng kinh doanh": "",
+                    "Gói dịch vụ": "Meta", "Hợp đồng": "HD_HBO1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_hbo", "Mã Nhân viên": "7",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+            ]
+        ),
+        "INT",
+        [],
+    )
+
+    # Không tồn tại chi nhánh HCM_ECOM, HNI_ECOM, KhácBO, HCMBO hay phòng CUS/Kỹ thuật/Giao dịch
+    assert set(contracts["branch_code"]) == {"SG01", "SG08"}
+    assert set(contracts["pkd_code"]) == {"Ecom + Dịch thuật + Prepaid"}
+
+    payload = build_dashboard_payload(
+        LoadedDataset(
+            plan_summary=plan_df,
+            saleman_plan=normalize_saleman_plan(pd.DataFrame()),
+            sales_int=contracts,
+            sales_fpl=contracts.iloc[0:0],
+            province_map={"BDG": "Bình Dương"},
+            mode="test",
+        ),
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 3),
+    )
+
+    t1_map = {(r["branch_code"], r["pkd_code"]): r["total_pttb"] for r in payload.pkd_tables["table1"]["rows"]}
+    assert t1_map[("SG01", "Ecom + Dịch thuật + Prepaid")] == 4
+    assert t1_map[("SG08", "Ecom + Dịch thuật + Prepaid")] == 3
+
+    # Kiểm tra branch_subtotals có mặt trên cả 4 bảng PKD và biểu đồ tình trạng HĐ
+    for t_key in ("table1", "table2", "table3", "table4"):
+        assert "SG01" in payload.pkd_tables[t_key]["branch_subtotals"]
+        assert "SG08" in payload.pkd_tables[t_key]["branch_subtotals"]
+
+    assert payload.charts["contract_status_pie"]["values"] == [2, 6, 1]
+
+    # Tab Saleman (bảng 1..5) không hiển thị các saleman thuộc phòng 'Ecom + Dịch thuật + Prepaid'
+    for sm_key in ("table1", "table2", "table3", "table4", "table5"):
+        assert all(
+            r["pkd_code"] != "Ecom + Dịch thuật + Prepaid"
+            for r in payload.saleman_tables[sm_key]["rows"]
+        )
+        assert payload.saleman_tables[sm_key]["totals"]["total_pttb"] == 0
+
+
+def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> None:
+    """Kiểm tra upload Excel/CSV, lọc trùng giữ chi tiết mới nhất và endpoint POST /api/upload."""
+    # 1. Kiểm tra merge_and_deduplicate_contracts giữ bản mới nhất cả nội bộ file lẫn ghi đè sheet cũ
+    existing_df = pd.DataFrame(
+        [
+            {
+                "STT": "1",
+                "CN Quản lý": "HCM_01",
+                "CN Bán": "HCM_01",
+                "Phòng kinh doanh": "Phòng kinh doanh 1",
+                "Loại dịch vụ": "INT",
+                "Hợp đồng": "SGA0001",
+                "Tình trạng": "Chờ triển khai",
+                "Ngày tạo HĐ": "12/1/2026",
+                "Ngày Online": "",
+                "Ngày hủy dịch vụ": "",
+                "Tiền hòa mạng": "300.000",
+                "Loại dịch vụ_2": "Cá nhân",
+            },
+            {
+                "STT": "2",
+                "CN Quản lý": "HCM_02",
+                "CN Bán": "HCM_02",
+                "Phòng kinh doanh": "Phòng kinh doanh 2",
+                "Loại dịch vụ": "INT",
+                "Hợp đồng": "SGA0002",
+                "Tình trạng": "Bình thường",
+                "Ngày tạo HĐ": "12/1/2026",
+                "Ngày Online": "12/1/2026",
+                "Ngày hủy dịch vụ": "",
+                "Tiền hòa mạng": "300.000",
+                "Loại dịch vụ_2": "Doanh nghiệp",
+            },
+        ]
+    )
+
+    # Tạo file Excel (.xlsx) upload gồm:
+    # - SGA0001 xuất hiện 2 lần (lần 1 cũ hơn, lần 2 mới hơn có Ngày Online = 12/3/2026) -> phải giữ lần 2 và ghi đè sheet cũ
+    # - SGA0003 là hợp đồng mới hoàn toàn
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(
+        [
+            "STT", "CN Quản lý", "CN Bán", "Phòng kinh doanh", "Loại dịch vụ",
+            "Hợp đồng", "Tình trạng", "Ngày tạo HĐ", "Ngày Online", "Ngày hủy dịch vụ",
+            "Tiền hòa mạng", "Loại dịch vụ",
+        ]
+    )
+    ws.append(["1", "HCM_01", "HCM_01", "Phòng kinh doanh 1", "INT", "SGA0001", "Bình thường", date(2026, 12, 1), date(2026, 12, 2), "", 300000, "Cá nhân"])
+    ws.append(["2", "HCM_01", "HCM_01", "Phòng kinh doanh 1", "INT", "sga0001", "Bình thường", date(2026, 12, 1), date(2026, 12, 3), "", 400000, "Hộ gia đình"])
+    ws.append(["3", "BDG", "HCM_01", "Phòng kinh doanh 1", "INT", "BDA0003", "Bình thường", date(2026, 12, 3), date(2026, 12, 3), "", 299000, "Cá nhân"])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    xlsx_bytes = xlsx_buf.getvalue()
+
+    uploaded_df = parse_uploaded_file(xlsx_bytes, "data_int.xlsx")
+    merged_df, stats = merge_and_deduplicate_contracts(existing_df, uploaded_df)
+
+    assert stats["uploaded_rows"] == 3
+    assert stats["internal_duplicates_removed"] == 1
+    assert stats["updated_existing"] == 1
+    assert stats["newly_added"] == 1
+    assert stats["total_after_merge"] == 3
+    assert merged_df["STT"].tolist() == ["1", "2", "3"]
+
+    row_sga1 = merged_df.loc[merged_df["Hợp đồng"].str.upper() == "SGA0001"].iloc[0]
+    assert row_sga1["Tình trạng"] == "Bình thường"
+    assert row_sga1["Ngày Online"] == "12/3/2026"
+    assert row_sga1["Tiền hòa mạng"] == "400000"
+    assert row_sga1["Loại dịch vụ_2"] == "Hộ gia đình"
+
+    # 2. Kiểm tra endpoint POST /api/upload + download + delete trong thư mục tạm (không chạm Google Sheet thật)
+    from app.routers import api as api_router
+    from app.services import sheets_uploader
+    from app.main import app
+
+    monkeypatch.setattr(sheets_uploader, "STAGED_DIR", tmp_path)
+    demo_settings = Settings(data_source_mode="demo", google_service_account_file=str(tmp_path / "missing.json"))
+    monkeypatch.setattr(api_router, "_settings", demo_settings)
+    monkeypatch.setattr(api_router, "_loader", GoogleSheetsLoader(demo_settings))
+    api_router._cache.invalidate()
+
+    csv_fpl = (
+        "STT,CN Quản lý,CN Bán,Phòng kinh doanh,Hợp đồng,Tình trạng,Ngày tạo HĐ,Ngày Online,Acc nhân viên bán\n"
+        "1,HCM_01,HCM_01,Phòng kinh doanh 1,FPL_UP_01,Bình thường,12/3/2026,12/3/2026,HCM.Nhungpy\n"
+        "2,HCM_01,HCM_01,Phòng kinh doanh 1,FPL_UP_01,Đã chấm dứt hợp đồng,12/3/2026,12/3/2026,HCM.Nhungpy\n"
+    ).encode("utf-8-sig")
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/upload",
+        files={
+            "file_int": ("upload_int.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            "file_fpl": ("upload_fpl.csv", csv_fpl, "text/csv"),
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["results"]) == 2
+    res_by_prod = {r["product"]: r for r in body["results"]}
+    assert res_by_prod["INT"]["target_gid"] == "1845055220"
+    assert res_by_prod["FPL"]["target_gid"] == "754259086"
+    assert res_by_prod["FPL"]["internal_duplicates_removed"] == 1
+    assert set(body["status"]["staged_products"]) == {"INT", "FPL"}
+
+    dl = client.get("/api/upload/staged/INT/download")
+    assert dl.status_code == 200
+    assert "BDA0003" in dl.text
+
+    clr = client.delete("/api/upload/staged/INT")
+    assert clr.status_code == 200
+    assert "INT" not in clr.json()["status"]["staged_products"]

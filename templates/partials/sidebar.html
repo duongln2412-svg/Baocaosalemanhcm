@@ -1,0 +1,171 @@
+<!-- Backdrop cho màn hình nhỏ -->
+<div
+  x-show="sidebarOpen"
+  x-transition.opacity
+  @click="sidebarOpen = false"
+  class="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm lg:hidden"
+  x-cloak
+></div>
+
+<!-- Sidebar cố định bên trái (Xanh dương đậm chủ đạo) -->
+<aside
+  :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
+  class="fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-gradient-to-b from-brand-950 via-brand-900 to-brand-950 text-white shadow-2xl transition-transform duration-300 ease-out"
+>
+  <!-- Logo & Tiêu đề -->
+  <div class="flex items-center justify-between border-b border-white/10 px-6 py-5">
+    <div class="flex items-center gap-3">
+      <div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-accent-500 to-accent-600 shadow-lg shadow-accent-600/30">
+        <svg class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+        </svg>
+      </div>
+      <div>
+        <div class="text-base font-bold tracking-tight text-white">Báo cáo Kinh doanh</div>
+        <div class="text-xs text-blue-200/80">PTTB • Doanh thu • KPI</div>
+      </div>
+    </div>
+    <button
+      @click="sidebarOpen = false"
+      class="rounded-xl p-1.5 text-blue-200 hover:bg-white/10 hover:text-white lg:hidden"
+      aria-label="Đóng menu"
+    >
+      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- Điều hướng chính -->
+  <nav class="flex-1 overflow-y-auto px-4 py-5 space-y-2">
+    <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-blue-300/70">
+      Báo cáo điều hành
+    </div>
+
+    <!-- Mục 1: Tổng hợp Phòng Kinh Doanh -->
+    <button
+      @click="selectTab('pkd')"
+      :class="activeTab === 'pkd'
+        ? 'bg-white/15 text-white shadow-inner ring-1 ring-white/20'
+        : 'text-blue-100/80 hover:bg-white/10 hover:text-white'"
+      class="group flex w-full items-center gap-3 rounded-xl px-3.5 py-3 text-left text-sm font-semibold transition-all duration-200"
+    >
+      <span
+        :class="activeTab === 'pkd' ? 'bg-accent-500 text-white' : 'bg-white/10 text-blue-200 group-hover:bg-white/20'"
+        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors"
+      >
+        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21" />
+        </svg>
+      </span>
+      <div class="flex-1 min-w-0">
+        <div class="truncate">Tổng hợp Phòng Kinh Doanh</div>
+        <div class="text-[11px] font-normal text-blue-200/70">4 bảng phân tích & biểu đồ</div>
+      </div>
+    </button>
+
+    <!-- Mục 2: Chi tiết Saleman (có thể mở rộng thành danh sách từng chi nhánh) -->
+    <div class="space-y-1">
+      <div
+        :class="activeTab === 'saleman'
+          ? 'bg-white/15 text-white shadow-inner ring-1 ring-white/20'
+          : 'text-blue-100/80 hover:bg-white/10 hover:text-white'"
+        class="flex items-center rounded-xl transition-all duration-200"
+      >
+        <button
+          @click="selectTab('saleman')"
+          class="flex flex-1 items-center gap-3 px-3.5 py-3 text-left text-sm font-semibold"
+        >
+          <span
+            :class="activeTab === 'saleman' ? 'bg-positive-500 text-white' : 'bg-white/10 text-blue-200'"
+            class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors"
+          >
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />
+            </svg>
+          </span>
+          <div class="flex-1 min-w-0">
+            <div class="truncate">Chi tiết Saleman</div>
+            <div class="text-[11px] font-normal text-blue-200/70">5 bảng nhân viên theo CN</div>
+          </div>
+        </button>
+
+        <button
+          @click="salemanMenuExpanded = !salemanMenuExpanded"
+          class="mr-2 rounded-lg p-1.5 text-blue-200 hover:bg-white/15 hover:text-white"
+          title="Mở rộng danh sách chi nhánh"
+        >
+          <svg
+            :class="salemanMenuExpanded ? 'rotate-180' : ''"
+            class="h-4 w-4 transition-transform duration-200"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Danh sách chi nhánh mở rộng để bấm nhanh xem Saleman chi nhánh đó -->
+      <div
+        x-show="salemanMenuExpanded"
+        x-transition
+        class="ml-5 border-l border-white/15 pl-3 pt-1 space-y-0.5"
+      >
+        <button
+          @click="selectSalemanBranch(null)"
+          :class="activeTab === 'saleman' && filters.branches.length === 0
+            ? 'bg-accent-500/20 text-accent-200 font-semibold'
+            : 'text-blue-200/80 hover:bg-white/10 hover:text-white'"
+          class="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs transition-colors"
+        >
+          <span>Tất cả chi nhánh</span>
+          <span class="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px]" x-text="availableBranches.length"></span>
+        </button>
+
+        <template x-for="branch in availableBranches" :key="branch">
+          <button
+            @click="selectSalemanBranch(branch)"
+            :class="activeTab === 'saleman' && filters.branches.length === 1 && filters.branches[0] === branch
+              ? 'bg-accent-500 text-white font-semibold shadow-sm'
+              : 'text-blue-200/80 hover:bg-white/10 hover:text-white'"
+            class="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs transition-colors"
+          >
+            <span class="flex items-center gap-2">
+              <span class="h-1.5 w-1.5 rounded-full bg-current opacity-70"></span>
+              <span x-text="'Chi nhánh ' + branch"></span>
+            </span>
+          </button>
+        </template>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Chân sidebar: Trạng thái nguồn dữ liệu & Cache -->
+  <div class="border-t border-white/10 p-4">
+    <div class="rounded-2xl bg-white/10 p-3.5 ring-1 ring-white/10">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-semibold text-blue-100">Nguồn dữ liệu</span>
+        <span
+          :class="status.is_demo ? 'bg-accent-500/25 text-accent-200 ring-accent-400/40' : (status.error_message ? 'bg-red-500/25 text-red-200 ring-red-400/40' : 'bg-positive-500/25 text-positive-200 ring-positive-400/40')"
+          class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1"
+        >
+          <span class="h-1.5 w-1.5 rounded-full bg-current"></span>
+          <span x-text="status.is_demo ? 'Dữ liệu DEMO' : (status.error_message ? 'Lỗi kết nối' : 'Google Sheets')"></span>
+        </span>
+      </div>
+      <div class="mt-2 space-y-1 text-[11px] text-blue-200/75">
+        <div class="flex justify-between">
+          <span>Cache tự động:</span>
+          <span class="font-medium text-white">{{ cache_ttl_minutes }} phút</span>
+        </div>
+        <div class="flex justify-between">
+          <span>Cập nhật lúc:</span>
+          <span class="font-medium text-white" x-text="formatDateTime(status.last_loaded_at)"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</aside>

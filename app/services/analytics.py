@@ -1,0 +1,1074 @@
+"""Tầng tính toán nghiệp vụ Báo cáo Kinh doanh (PTTB, Tỉ lệ, Trạng thái, HCM/Tỉnh, Trả trước, Doanh thu).
+
+Toàn bộ công thức nghiệp vụ tập trung tại module này để dễ bảo trì và kiểm thử đơn vị.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import date, timedelta
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+import pandas as pd
+
+from app.models.schemas import (
+    DashboardMeta,
+    DashboardPayload,
+    DataSourceStatus,
+    KPISummary,
+    ProductType,
+)
+from app.services.sheets_loader import (
+    ECOM_PREPAID_PKD,
+    LoadedDataset,
+    format_pkd_label,
+    normalize_code,
+    normalize_key,
+)
+
+
+def _safe_pct(numerator: float, denominator: float) -> float:
+    """Tính phần trăm làm tròn 1 chữ số thập phân, tránh chia cho 0."""
+    if not denominator or denominator <= 0:
+        return 0.0
+    return round((float(numerator) / float(denominator)) * 100.0, 1)
+
+
+def get_available_branches(dataset: LoadedDataset) -> List[str]:
+    """Lấy danh sách tất cả chi nhánh hiện có trong dữ liệu kế hoạch và hợp đồng."""
+    branches = set()
+    for df in (dataset.plan_summary, dataset.saleman_plan, dataset.sales_int, dataset.sales_fpl):
+        if df is not None and not df.empty and "branch_code" in df.columns:
+            branches.update(
+                b for b in df["branch_code"].dropna().astype(str).unique().tolist() if b and b != "KHÁC"
+            )
+    # Sắp xếp tự nhiên: SG01..SG16 rồi TCDT rồi các mã khác
+    def _sort_key(code: str) -> Tuple[int, str]:
+        if code.startswith("SG"):
+            return (0, code.zfill(6))
+        if code.startswith("HCM_"):
+            return (1, code.zfill(8))
+        if code == "TCDT":
+            return (2, code)
+        return (3, code)
+
+    return sorted(branches, key=_sort_key)
+
+
+def get_date_bounds(dataset: LoadedDataset) -> Tuple[Optional[date], Optional[date]]:
+    """Tìm mốc ngày tạo HĐ nhỏ nhất và lớn nhất trên cả INT và FPL."""
+    mins: List[date] = []
+    maxs: List[date] = []
+    for df in (dataset.sales_int, dataset.sales_fpl):
+        if df is not None and not df.empty and "created_dt" in df.columns:
+            valid = df["created_dt"].dropna()
+            if not valid.empty:
+                mins.append(valid.min().date())
+                maxs.append(valid.max().date())
+    if not mins:
+        return None, None
+    return min(mins), max(maxs)
+
+
+def build_status(dataset: LoadedDataset, cache_ttl_seconds: int = 300) -> DataSourceStatus:
+    """Tạo đối tượng trạng thái kết nối dữ liệu trả về cho giao diện."""
+    from app.services.sheets_uploader import get_staged_products
+
+    return DataSourceStatus(
+        mode=dataset.mode,
+        is_demo=dataset.is_demo,
+        spreadsheet_id=dataset.spreadsheet_id,
+        last_loaded_at=dataset.loaded_at,
+        cache_ttl_seconds=cache_ttl_seconds,
+        warnings=list(dataset.warnings),
+        error_message=dataset.error_message,
+        record_counts={
+            "plan_pkd": int(len(dataset.plan_summary)),
+            "salemen": int(len(dataset.saleman_plan)),
+            "contracts_int": int(len(dataset.sales_int)),
+            "contracts_fpl": int(len(dataset.sales_fpl)),
+            "provinces": int(len(dataset.province_map)),
+        },
+        staged_products=get_staged_products(),
+    )
+
+
+def build_meta(dataset: LoadedDataset, cache_ttl_seconds: int = 300) -> DashboardMeta:
+    """Xây dựng siêu dữ liệu (danh sách chi nhánh, mốc ngày mặc định) cho bộ lọc."""
+    min_dt, max_dt = get_date_bounds(dataset)
+    today = date.today()
+    if max_dt:
+        default_to = max_dt
+        month_start = date(max_dt.year, max_dt.month, 1)
+        default_from = max(min_dt, month_start) if min_dt else month_start
+    else:
+        default_to = today
+        default_from = date(today.year, today.month, 1)
+
+    return DashboardMeta(
+        branches=get_available_branches(dataset),
+        min_date=min_dt.isoformat() if min_dt else None,
+        max_date=max_dt.isoformat() if max_dt else None,
+        default_date_from=default_from.isoformat(),
+        default_date_to=default_to.isoformat(),
+        status=build_status(dataset, cache_ttl_seconds=cache_ttl_seconds),
+    )
+
+
+_CNQL_FALLBACK_NAMES: Dict[str, str] = {
+    "AGG": "An Giang",
+    "BDG": "Bình Dương",
+    "BDH": "Bình Định",
+    "BGC": "Bắc Giang",
+    "BLU": "Bạc Liêu",
+    "BNH": "Bắc Ninh",
+    "BPC": "Bình Phước",
+    "BTE": "Bến Tre",
+    "BTN": "Bình Thuận",
+    "CBG": "Cao Bằng",
+    "CMU": "Cà Mau",
+    "CTO": "Cần Thơ",
+    "DBN": "Điện Biên",
+    "DKG": "Đắk Nông",
+    "DLK": "Đắk Lắk",
+    "DNG": "Đà Nẵng",
+    "DNI": "Đồng Nai",
+    "DTP": "Đồng Tháp",
+    "GLI": "Gia Lai",
+    "HBH": "Hòa Bình",
+    "HDG": "Hải Dương",
+    "HGG": "Hà Giang",
+    "HNM": "Hà Nam",
+    "HNI": "Hà Nội",
+    "HPG": "Hải Phòng",
+    "HTH": "Hà Tĩnh",
+    "HUE": "Thừa Thiên Huế",
+    "HUG": "Hậu Giang",
+    "HYN": "Hưng Yên",
+    "KGG": "Kiên Giang",
+    "KHA": "Khánh Hòa",
+    "KTM": "Kon Tum",
+    "LAN": "Long An",
+    "LCI": "Lào Cai",
+    "LDG": "Lâm Đồng",
+    "LSN": "Lạng Sơn",
+    "NAN": "Nghệ An",
+    "NBH": "Ninh Bình",
+    "NDH": "Nam Định",
+    "NTN": "Ninh Thuận",
+    "PTO": "Phú Thọ",
+    "PYN": "Phú Yên",
+    "QBH": "Quảng Bình",
+    "QNH": "Quảng Ninh",
+    "QNM": "Quảng Nam",
+    "QNI": "Quảng Ngãi",
+    "QTI": "Quảng Trị",
+    "SLA": "Sơn La",
+    "STG": "Sóc Trăng",
+    "TBH": "Thái Bình",
+    "TGG": "Tiền Giang",
+    "THA": "Thanh Hóa",
+    "TNH": "Tây Ninh",
+    "TNI": "Tây Ninh",
+    "TNN": "Thái Nguyên",
+    "TQG": "Tuyên Quang",
+    "TVH": "Trà Vinh",
+    "VLG": "Vĩnh Long",
+    "VPC": "Vĩnh Phúc",
+    "VTU": "Bà Rịa - Vũng Tàu",
+    "YBI": "Yên Bái",
+}
+
+
+def _resolve_province_info(
+    cnql_code: str,
+    province_map: Dict[str, str],
+    contract_code: str = "",
+) -> Tuple[bool, str, str]:
+    """Phân loại bán HCM hay bán tỉnh theo cột 'CN Quản lý'.
+
+    Quy tắc:
+    - Nếu CN Quản lý bắt đầu bằng 'HCM_' -> Bán HCM
+    - Ngược lại -> Bán tỉnh, quy đổi mã sang tên tỉnh bằng bảng mã tỉnh (gid=269859099)
+      (hỗ trợ khớp trực tiếp CNQL, tách hậu tố '_01', tiền tố 3 ký tự mã Hợp đồng, và fallback CNQL chuẩn).
+    """
+    code = normalize_code(cnql_code)
+    if code.startswith("HCM_"):
+        return True, code, "TP. Hồ Chí Minh"
+    if not code:
+        return False, "KHÁC", "Chưa xác định"
+
+    base_code = code.split("_", 1)[0]
+    contract_prefix = normalize_code(contract_code)[:3]
+
+    name = (
+        province_map.get(code)
+        or province_map.get(base_code)
+        or (province_map.get(contract_prefix) if contract_prefix else None)
+        or _CNQL_FALLBACK_NAMES.get(base_code)
+        or code
+    )
+    return False, base_code, name
+
+
+def _build_date_columns(
+    df: pd.DataFrame,
+    date_from: date,
+    date_to: date,
+) -> List[str]:
+    """Tạo danh sách cột ngày (YYYY-MM-DD) để hiển thị PTTB theo từng ngày.
+
+    Nếu khoảng chọn <= 35 ngày: hiển thị đầy đủ mọi ngày liên tục.
+    Nếu > 35 ngày: chỉ hiển thị những ngày có phát sinh hợp đồng để bảng gọn, dễ đọc.
+    """
+    span = (date_to - date_from).days + 1
+    if 0 < span <= 35:
+        return [(date_from + timedelta(days=i)).isoformat() for i in range(span)]
+    if df.empty or "created_date_str" not in df.columns:
+        return []
+    return sorted(d for d in df["created_date_str"].dropna().unique().tolist() if d)
+
+
+def _build_province_breakdown(
+    sub_df: pd.DataFrame,
+    province_map: Dict[str, str],
+) -> Tuple[int, int, Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Tính số lượng bán HCM, bán tỉnh, TOP tỉnh và danh sách đầy đủ các tỉnh."""
+    if sub_df.empty:
+        return 0, 0, None, []
+
+    hcm_count = int(sub_df["is_hcm"].sum())
+    prov_df = sub_df.loc[~sub_df["is_hcm"]]
+    prov_count = int(len(prov_df))
+
+    if prov_df.empty:
+        return hcm_count, 0, None, []
+
+    counter: Counter[Tuple[str, str]] = Counter()
+    for code, name in zip(prov_df["province_code"], prov_df["province_name"]):
+        counter[(code, name)] += 1
+
+    all_provinces = [
+        {"code": code, "name": name, "count": cnt}
+        for (code, name), cnt in counter.most_common()
+    ]
+    top_province = all_provinces[0] if all_provinces else None
+    return hcm_count, prov_count, top_province, all_provinces
+
+
+def _extract_saleman_aliases(key_text: str) -> List[str]:
+    """Sinh các khóa khớp bổ sung (tên đầy đủ, phần trước '@', phần trong ngoặc '(...)')."""
+    k = str(key_text).strip()
+    if not k:
+        return []
+    aliases = [k]
+    if "@" in k:
+        aliases.append(k.split("@", 1)[0].strip())
+    for inside in re.findall(r"\(([^)]+)\)", k):
+        cleaned = inside.strip()
+        if cleaned:
+            aliases.append(cleaned)
+    before_paren = re.sub(r"\([^)]*\)", "", k).strip()
+    if before_paren and before_paren != k:
+        aliases.append(before_paren)
+    return aliases
+
+
+def _match_salemen_contracts(
+    contracts: pd.DataFrame,
+    saleman_plan: pd.DataFrame,
+    plan_col: str,
+) -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]]]:
+    """Khớp hợp đồng với danh sách nhân viên trong sheet chi nhánh ('Tên IBB\\n(theo inside)').
+
+    Ưu tiên khớp theo:
+    1) Tên IBB (theo inside) (chuẩn hóa, gồm cả phần trong ngoặc hoặc phần trước '@')
+    2) Acc nhân viên bán / tiền tố email trước '@'
+    3) Mã nhân viên
+    Nhân viên có trong kế hoạch nhưng chưa có HĐ vẫn được giữ lại (PTTB = 0).
+    """
+    roster: Dict[str, Dict[str, Any]] = {}
+    branch_key_index: Dict[Tuple[str, str], str] = {}
+    key_index: Dict[str, str] = {}
+
+    if saleman_plan is not None and not saleman_plan.empty:
+        for idx, row in saleman_plan.iterrows():
+            sid = f"PLAN_{idx}"
+            b_code = str(row["branch_code"])
+            info = {
+                "saleman_id": sid,
+                "branch_code": b_code,
+                "pkd_code": row["pkd_code"],
+                "saleman_name": row["saleman_name"],
+                "seniority": row.get("seniority", "—") or "—",
+                "plan": int(row.get(plan_col, 0) or 0),
+            }
+            roster[sid] = info
+
+            for raw_k in (row.get("saleman_key", ""), row.get("acc_key", ""), row.get("emp_code_key", "")):
+                for alias in _extract_saleman_aliases(str(raw_k)):
+                    branch_key_index.setdefault((b_code, alias), sid)
+                    key_index.setdefault(alias, sid)
+
+    if contracts.empty:
+        return contracts.assign(matched_saleman_id=pd.Series(dtype=str)), roster
+
+    matched_ids: List[str] = []
+    for _, row in contracts.iterrows():
+        s_key = str(row.get("saleman_key", "")).strip()
+        e_key = str(row.get("emp_code_key", "")).strip()
+        row_branch = str(row.get("branch_code", "")).strip()
+
+        sid = None
+        cands = _extract_saleman_aliases(s_key) + _extract_saleman_aliases(e_key)
+        for cand in cands:
+            sid = branch_key_index.get((row_branch, cand))
+            if sid:
+                break
+        if not sid:
+            for cand in cands:
+                sid = key_index.get(cand)
+                if sid:
+                    break
+        if not sid:
+            # Chưa có trong sheet kế hoạch -> tạo mục riêng để không sót doanh số
+            raw_name = str(row.get("saleman_raw", "Chưa xác định")).strip() or "Chưa xác định"
+            sid = f"ADHOC_{row['branch_code']}_{row['pkd_code']}_{normalize_key(raw_name)}"
+            if sid not in roster:
+                roster[sid] = {
+                    "saleman_id": sid,
+                    "branch_code": row["branch_code"],
+                    "pkd_code": row["pkd_code"],
+                    "saleman_name": raw_name,
+                    "seniority": "—",
+                    "plan": 0,
+                }
+        matched_ids.append(sid)
+
+    enriched = contracts.copy()
+    enriched["matched_saleman_id"] = matched_ids
+    return enriched, roster
+
+
+def build_dashboard_payload(
+    dataset: LoadedDataset,
+    product: ProductType = "INT",
+    branches: Optional[List[str]] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+    cache_ttl_seconds: int = 300,
+) -> DashboardPayload:
+    """Tính toán toàn bộ KPI, 4 bảng Tab Phòng KD, 5 bảng Tab Saleman và dữ liệu biểu đồ."""
+    meta = build_meta(dataset, cache_ttl_seconds=cache_ttl_seconds)
+    eff_from = date_from or date.fromisoformat(meta.default_date_from)
+    eff_to = date_to or date.fromisoformat(meta.default_date_to)
+    if eff_from > eff_to:
+        eff_from, eff_to = eff_to, eff_from
+
+    selected_branches = [normalize_code(b) for b in (branches or []) if normalize_code(b)]
+    plan_col = "plan_int" if product == "INT" else "plan_fpl"
+    raw_contracts = dataset.sales_int if product == "INT" else dataset.sales_fpl
+
+    # 1. Lọc bảng kế hoạch theo chi nhánh
+    plan_pkd_df = dataset.plan_summary.copy()
+    saleman_plan_df = dataset.saleman_plan.copy()
+    if selected_branches:
+        if not plan_pkd_df.empty:
+            plan_pkd_df = plan_pkd_df.loc[plan_pkd_df["branch_code"].isin(selected_branches)].copy()
+        if not saleman_plan_df.empty:
+            saleman_plan_df = saleman_plan_df.loc[saleman_plan_df["branch_code"].isin(selected_branches)].copy()
+
+    # Nếu sheet Tổng hợp kế hoạch (gid=171964806) chưa có dữ liệu nhưng sheet chi nhánh có, tổng hợp từ saleman_plan
+    if plan_pkd_df.empty and not saleman_plan_df.empty:
+        plan_pkd_df = (
+            saleman_plan_df.groupby(["branch_code", "pkd_code"], as_index=False)[["plan_int", "plan_fpl"]].sum()
+        )
+    elif (
+        not plan_pkd_df.empty
+        and not saleman_plan_df.empty
+        and int(plan_pkd_df["plan_fpl"].sum()) == 0
+        and int(saleman_plan_df["plan_fpl"].sum()) > 0
+    ):
+        # Trường hợp gid=171964806 cột G chỉ chứa kế hoạch INT, tự bổ sung kế hoạch FPL theo từng PKD từ sheet chi nhánh
+        fpl_by_pkd = (
+            saleman_plan_df.groupby(["branch_code", "pkd_code"], as_index=False)["plan_fpl"]
+            .sum()
+            .rename(columns={"plan_fpl": "_sm_plan_fpl"})
+        )
+        plan_pkd_df = plan_pkd_df.merge(fpl_by_pkd, on=["branch_code", "pkd_code"], how="outer")
+        plan_pkd_df["plan_int"] = plan_pkd_df["plan_int"].fillna(0).astype(int)
+        plan_pkd_df["plan_fpl"] = plan_pkd_df["_sm_plan_fpl"].fillna(0).astype(int)
+        plan_pkd_df = plan_pkd_df.drop(columns=["_sm_plan_fpl"])
+
+    # 2. Lọc hợp đồng theo chi nhánh và mốc thời gian (Ngày tạo HĐ)
+    if raw_contracts is not None and not raw_contracts.empty and "created_dt" in raw_contracts.columns:
+        df = raw_contracts.copy()
+        if selected_branches:
+            df = df.loc[df["branch_code"].isin(selected_branches)].copy()
+        valid_dt = df["created_dt"].notna()
+        in_range = valid_dt & (df["created_dt"].dt.date >= eff_from) & (df["created_dt"].dt.date <= eff_to)
+        df = df.loc[in_range].copy()
+    else:
+        df = pd.DataFrame()
+
+    if not df.empty:
+        df["created_date_str"] = df["created_dt"].dt.strftime("%Y-%m-%d")
+        contract_keys = df["_contract_key"].tolist() if "_contract_key" in df.columns else [""] * len(df)
+        prov_info = [
+            _resolve_province_info(code, dataset.province_map, contract_code=ck)
+            for code, ck in zip(df["cnql_code"], contract_keys)
+        ]
+        df["is_hcm"] = [x[0] for x in prov_info]
+        df["province_code"] = [x[1] for x in prov_info]
+        df["province_name"] = [x[2] for x in prov_info]
+    else:
+        df = pd.DataFrame(
+            columns=[
+                "branch_code", "pkd_code", "cnql_code", "package_name", "created_date_str",
+                "is_online", "is_normal", "is_terminated", "prepaid_months", "is_prepaid",
+                "install_fee", "prepaid_amount", "total_revenue", "saleman_raw",
+                "saleman_key", "emp_code_key", "is_hcm", "province_code", "province_name",
+            ]
+        )
+
+    date_columns = _build_date_columns(df, eff_from, eff_to)
+    prepaid_columns = sorted({int(m) for m in df["prepaid_months"].dropna().tolist()}) if not df.empty else [1]
+    if 1 not in prepaid_columns:
+        prepaid_columns = [1] + prepaid_columns
+
+    package_columns: List[str] = []
+    if not df.empty:
+        package_columns = df["package_name"].value_counts().index.tolist()
+
+    # 3. Xây dựng bản đồ kế hoạch theo (branch_code, pkd_code)
+    pkd_plan_map: Dict[Tuple[str, str], int] = {}
+    if not plan_pkd_df.empty:
+        for _, row in plan_pkd_df.iterrows():
+            key = (str(row["branch_code"]), str(row["pkd_code"]))
+            pkd_plan_map[key] = pkd_plan_map.get(key, 0) + int(row.get(plan_col, 0) or 0)
+
+    all_pkd_keys = set(pkd_plan_map.keys())
+    if not df.empty:
+        for b, p in zip(df["branch_code"], df["pkd_code"]):
+            all_pkd_keys.add((str(b), str(p)))
+
+    def _pkd_sort_key(item: Tuple[str, str]) -> Tuple[int, str, int, str]:
+        b, p = item
+        b_rank = (0, b.zfill(6)) if b.startswith("SG") else ((1, b) if b == "TCDT" else (2, b))
+        if p == "Ecom + Dịch thuật + Prepaid":
+            return (b_rank[0], b_rank[1], 1, p)
+        return (b_rank[0], b_rank[1], 0, p)
+
+    sorted_pkd_keys = sorted(all_pkd_keys, key=_pkd_sort_key)
+
+    # Nhóm hợp đồng theo (branch_code, pkd_code)
+    pkd_groups: Dict[Tuple[str, str], pd.DataFrame] = {}
+    if not df.empty:
+        for key, grp in df.groupby(["branch_code", "pkd_code"]):
+            pkd_groups[(str(key[0]), str(key[1]))] = grp
+
+    # =========================================================================
+    # TAB 1: TỔNG HỢP PHÒNG KINH DOANH (4 TABLE)
+    # =========================================================================
+    pkd_t1_rows: List[Dict[str, Any]] = []
+    pkd_t2_rows: List[Dict[str, Any]] = []
+    pkd_t3_rows: List[Dict[str, Any]] = []
+    pkd_t4_rows: List[Dict[str, Any]] = []
+
+    branch_agg: Dict[str, Dict[str, Any]] = defaultdict(
+        lambda: {
+            "plan": 0,
+            "total_pttb": 0,
+            "online_count": 0,
+            "normal_count": 0,
+            "terminated_count": 0,
+            "daily": {d: 0 for d in date_columns},
+            "hcm_count": 0,
+            "province_count": 0,
+            "province_counter": Counter(),
+            "months": {str(m): 0 for m in prepaid_columns},
+            "install_fee": 0.0,
+            "prepaid_amount": 0.0,
+            "total_revenue": 0.0,
+        }
+    )
+
+    for branch_code, pkd_code in sorted_pkd_keys:
+        grp = pkd_groups.get((branch_code, pkd_code), df.iloc[0:0])
+        plan_val = pkd_plan_map.get((branch_code, pkd_code), 0)
+        total_pttb = int(len(grp))
+        online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
+        normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
+        term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
+        comp_rate = _safe_pct(normal_cnt, plan_val)
+
+        daily_counts = {d: 0 for d in date_columns}
+        if total_pttb:
+            vc = grp["created_date_str"].value_counts()
+            for d_str, cnt in vc.items():
+                if d_str in daily_counts:
+                    daily_counts[d_str] = int(cnt)
+
+        pkd_label = format_pkd_label(pkd_code)
+
+        # Table 1 row
+        pkd_t1_rows.append(
+            {
+                "row_type": "detail",
+                "branch_code": branch_code,
+                "pkd_code": pkd_code,
+                "pkd_label": pkd_label,
+                "plan": plan_val,
+                "total_pttb": total_pttb,
+                "completion_rate": comp_rate,
+                "online_count": online_cnt,
+                "normal_count": normal_cnt,
+                "terminated_count": term_cnt,
+                "daily": daily_counts,
+            }
+        )
+
+        # Cập nhật tổng cộng theo chi nhánh
+        b_item = branch_agg[branch_code]
+        b_item["plan"] += plan_val
+        b_item["total_pttb"] += total_pttb
+        b_item["online_count"] += online_cnt
+        b_item["normal_count"] += normal_cnt
+        b_item["terminated_count"] += term_cnt
+        for d_str, cnt in daily_counts.items():
+            b_item["daily"][d_str] += cnt
+
+        # Table 2: HCM vs Tỉnh
+        hcm_cnt, prov_cnt, top_prov, all_provs = _build_province_breakdown(grp, dataset.province_map)
+        b_item["hcm_count"] += hcm_cnt
+        b_item["province_count"] += prov_cnt
+        for p_item in all_provs:
+            b_item["province_counter"][(p_item["code"], p_item["name"])] += p_item["count"]
+        pkd_t2_rows.append(
+            {
+                "row_type": "detail",
+                "branch_code": branch_code,
+                "pkd_code": pkd_code,
+                "pkd_label": pkd_label,
+                "total_pttb": total_pttb,
+                "hcm_count": hcm_cnt,
+                "hcm_pct": _safe_pct(hcm_cnt, total_pttb),
+                "province_count": prov_cnt,
+                "province_pct": _safe_pct(prov_cnt, total_pttb),
+                "top_province": top_prov,
+                "all_provinces": all_provs,
+            }
+        )
+
+        # Table 3: Trả trước / Trả sau
+        months_map = {str(m): 0 for m in prepaid_columns}
+        if total_pttb:
+            m_vc = grp["prepaid_months"].value_counts()
+            for m_val, cnt in m_vc.items():
+                key_m = str(int(m_val))
+                if key_m in months_map:
+                    months_map[key_m] = int(cnt)
+                    b_item["months"][key_m] += int(cnt)
+        postpaid_cnt = months_map.get("1", 0)
+        prepaid_cnt = total_pttb - postpaid_cnt
+        pkd_t3_rows.append(
+            {
+                "row_type": "detail",
+                "branch_code": branch_code,
+                "pkd_code": pkd_code,
+                "pkd_label": pkd_label,
+                "total_pttb": total_pttb,
+                "months": months_map,
+                "postpaid_count": postpaid_cnt,
+                "prepaid_count": prepaid_cnt,
+                "prepaid_pct": _safe_pct(prepaid_cnt, total_pttb),
+                "postpaid_pct": _safe_pct(postpaid_cnt, total_pttb),
+            }
+        )
+
+        # Table 4: Doanh thu
+        inst_fee = float(grp["install_fee"].sum()) if total_pttb else 0.0
+        prep_amt = float(grp["prepaid_amount"].sum()) if total_pttb else 0.0
+        tot_rev = inst_fee + prep_amt
+        avg_rev = round(tot_rev / total_pttb, 0) if total_pttb else 0.0
+        b_item["install_fee"] += inst_fee
+        b_item["prepaid_amount"] += prep_amt
+        b_item["total_revenue"] += tot_rev
+        pkd_t4_rows.append(
+            {
+                "row_type": "detail",
+                "branch_code": branch_code,
+                "pkd_code": pkd_code,
+                "pkd_label": pkd_label,
+                "total_pttb": total_pttb,
+                "install_fee": round(inst_fee, 0),
+                "prepaid_amount": round(prep_amt, 0),
+                "total_revenue": round(tot_rev, 0),
+                "avg_revenue": avg_rev,
+            }
+        )
+
+    # Tạo danh sách dòng tổng cộng theo chi nhánh cho cả 4 bảng PKD
+    pkd_t1_branch_subtotals: Dict[str, Dict[str, Any]] = {}
+    pkd_t2_branch_subtotals: Dict[str, Dict[str, Any]] = {}
+    pkd_t3_branch_subtotals: Dict[str, Dict[str, Any]] = {}
+    pkd_t4_branch_subtotals: Dict[str, Dict[str, Any]] = {}
+    for b_code, agg in branch_agg.items():
+        b_total = agg["total_pttb"]
+        pkd_t1_branch_subtotals[b_code] = {
+            "row_type": "subtotal",
+            "branch_code": b_code,
+            "pkd_code": f"Tổng {b_code}",
+            "pkd_label": f"Tổng chi nhánh {b_code}",
+            "plan": agg["plan"],
+            "total_pttb": b_total,
+            "completion_rate": _safe_pct(agg["normal_count"], agg["plan"]),
+            "online_count": agg["online_count"],
+            "normal_count": agg["normal_count"],
+            "terminated_count": agg["terminated_count"],
+            "daily": agg["daily"],
+        }
+        b_all_provs = [
+            {"code": code, "name": name, "count": cnt}
+            for (code, name), cnt in agg["province_counter"].most_common()
+        ]
+        pkd_t2_branch_subtotals[b_code] = {
+            "row_type": "subtotal",
+            "branch_code": b_code,
+            "pkd_code": f"Tổng {b_code}",
+            "pkd_label": f"Tổng chi nhánh {b_code}",
+            "total_pttb": b_total,
+            "hcm_count": agg["hcm_count"],
+            "hcm_pct": _safe_pct(agg["hcm_count"], b_total),
+            "province_count": agg["province_count"],
+            "province_pct": _safe_pct(agg["province_count"], b_total),
+            "top_province": b_all_provs[0] if b_all_provs else None,
+            "all_provinces": b_all_provs,
+        }
+        b_postpaid = agg["months"].get("1", 0)
+        b_prepaid = b_total - b_postpaid
+        pkd_t3_branch_subtotals[b_code] = {
+            "row_type": "subtotal",
+            "branch_code": b_code,
+            "pkd_code": f"Tổng {b_code}",
+            "pkd_label": f"Tổng chi nhánh {b_code}",
+            "total_pttb": b_total,
+            "months": dict(agg["months"]),
+            "postpaid_count": b_postpaid,
+            "prepaid_count": b_prepaid,
+            "prepaid_pct": _safe_pct(b_prepaid, b_total),
+            "postpaid_pct": _safe_pct(b_postpaid, b_total),
+        }
+        b_rev = agg["total_revenue"]
+        pkd_t4_branch_subtotals[b_code] = {
+            "row_type": "subtotal",
+            "branch_code": b_code,
+            "pkd_code": f"Tổng {b_code}",
+            "pkd_label": f"Tổng chi nhánh {b_code}",
+            "total_pttb": b_total,
+            "install_fee": round(agg["install_fee"], 0),
+            "prepaid_amount": round(agg["prepaid_amount"], 0),
+            "total_revenue": round(b_rev, 0),
+            "avg_revenue": round(b_rev / b_total, 0) if b_total else 0.0,
+        }
+
+    # Tổng toàn bộ Tab 1
+    grand_plan = sum(r["plan"] for r in pkd_t1_rows)
+    grand_pttb = int(len(df))
+    grand_online = int(df["is_online"].sum()) if grand_pttb else 0
+    grand_normal = int(df["is_normal"].sum()) if grand_pttb else 0
+    grand_term = int(df["is_terminated"].sum()) if grand_pttb else 0
+    grand_hcm, grand_prov, grand_top_prov, grand_all_provs = _build_province_breakdown(df, dataset.province_map)
+
+    grand_daily = {d: 0 for d in date_columns}
+    if grand_pttb:
+        for d_str, cnt in df["created_date_str"].value_counts().items():
+            if d_str in grand_daily:
+                grand_daily[d_str] = int(cnt)
+
+    grand_months = {str(m): 0 for m in prepaid_columns}
+    if grand_pttb:
+        for m_val, cnt in df["prepaid_months"].value_counts().items():
+            km = str(int(m_val))
+            if km in grand_months:
+                grand_months[km] = int(cnt)
+    grand_postpaid = grand_months.get("1", 0)
+    grand_prepaid = grand_pttb - grand_postpaid
+
+    grand_install = float(df["install_fee"].sum()) if grand_pttb else 0.0
+    grand_prepaid_amt = float(df["prepaid_amount"].sum()) if grand_pttb else 0.0
+    grand_revenue = grand_install + grand_prepaid_amt
+
+    pkd_tables = {
+        "table1": {
+            "rows": pkd_t1_rows,
+            "branch_subtotals": pkd_t1_branch_subtotals,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": f"{len(pkd_t1_rows)} Phòng KD",
+                "plan": grand_plan,
+                "total_pttb": grand_pttb,
+                "completion_rate": _safe_pct(grand_normal, grand_plan),
+                "online_count": grand_online,
+                "normal_count": grand_normal,
+                "terminated_count": grand_term,
+                "daily": grand_daily,
+            },
+        },
+        "table2": {
+            "rows": pkd_t2_rows,
+            "branch_subtotals": pkd_t2_branch_subtotals,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": f"{len(pkd_t2_rows)} Phòng KD",
+                "total_pttb": grand_pttb,
+                "hcm_count": grand_hcm,
+                "hcm_pct": _safe_pct(grand_hcm, grand_pttb),
+                "province_count": grand_prov,
+                "province_pct": _safe_pct(grand_prov, grand_pttb),
+                "top_province": grand_top_prov,
+                "all_provinces": grand_all_provs,
+            },
+        },
+        "table3": {
+            "rows": pkd_t3_rows,
+            "branch_subtotals": pkd_t3_branch_subtotals,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": f"{len(pkd_t3_rows)} Phòng KD",
+                "total_pttb": grand_pttb,
+                "months": grand_months,
+                "postpaid_count": grand_postpaid,
+                "prepaid_count": grand_prepaid,
+                "prepaid_pct": _safe_pct(grand_prepaid, grand_pttb),
+                "postpaid_pct": _safe_pct(grand_postpaid, grand_pttb),
+            },
+        },
+        "table4": {
+            "rows": pkd_t4_rows,
+            "branch_subtotals": pkd_t4_branch_subtotals,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": f"{len(pkd_t4_rows)} Phòng KD",
+                "total_pttb": grand_pttb,
+                "install_fee": round(grand_install, 0),
+                "prepaid_amount": round(grand_prepaid_amt, 0),
+                "total_revenue": round(grand_revenue, 0),
+                "avg_revenue": round(grand_revenue / grand_pttb, 0) if grand_pttb else 0.0,
+            },
+        },
+    }
+
+    # =========================================================================
+    # TAB 2: CHI TIẾT SALEMAN (5 TABLE)
+    # =========================================================================
+    sm_df, roster = _match_salemen_contracts(df, saleman_plan_df, plan_col)
+    sm_groups: Dict[str, pd.DataFrame] = {}
+    if not sm_df.empty:
+        for sid, grp in sm_df.groupby("matched_saleman_id"):
+            sm_groups[str(sid)] = grp
+
+    sorted_roster = [
+        sm
+        for sm in sorted(
+            roster.values(),
+            key=lambda x: (x["branch_code"], x["pkd_code"], x["saleman_name"]),
+        )
+        if sm["pkd_code"] != ECOM_PREPAID_PKD
+    ]
+    kept_saleman_ids = {sm["saleman_id"] for sm in sorted_roster}
+    sm_filtered_df = (
+        sm_df.loc[sm_df["matched_saleman_id"].isin(kept_saleman_ids)].copy()
+        if not sm_df.empty
+        else sm_df
+    )
+
+    sm_t1_rows: List[Dict[str, Any]] = []
+    sm_t2_rows: List[Dict[str, Any]] = []
+    sm_t3_rows: List[Dict[str, Any]] = []
+    sm_t4_rows: List[Dict[str, Any]] = []
+    sm_t5_rows: List[Dict[str, Any]] = []
+
+    sm_grand_packages = {pkg: 0 for pkg in package_columns}
+    sm_plan_total = 0
+
+    for sm in sorted_roster:
+        sid = sm["saleman_id"]
+        grp = sm_groups.get(sid, sm_df.iloc[0:0])
+        plan_val = int(sm["plan"])
+        sm_plan_total += plan_val
+        total_pttb = int(len(grp))
+        online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
+        normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
+        term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
+        comp_rate = _safe_pct(normal_cnt, plan_val)
+
+        daily_counts = {d: 0 for d in date_columns}
+        if total_pttb:
+            for d_str, cnt in grp["created_date_str"].value_counts().items():
+                if d_str in daily_counts:
+                    daily_counts[d_str] = int(cnt)
+
+        # Table 1: PTTB từng saleman
+        sm_t1_rows.append(
+            {
+                "branch_code": sm["branch_code"],
+                "pkd_code": sm["pkd_code"],
+                "saleman_name": sm["saleman_name"],
+                "seniority": sm["seniority"],
+                "plan": plan_val,
+                "total_pttb": total_pttb,
+                "completion_rate": comp_rate,
+                "online_count": online_cnt,
+                "normal_count": normal_cnt,
+                "terminated_count": term_cnt,
+                "daily": daily_counts,
+            }
+        )
+
+        # Table 2: Bán HCM vs Bán tỉnh
+        hcm_cnt, prov_cnt, top_prov, all_provs = _build_province_breakdown(grp, dataset.province_map)
+        sm_t2_rows.append(
+            {
+                "branch_code": sm["branch_code"],
+                "pkd_code": sm["pkd_code"],
+                "saleman_name": sm["saleman_name"],
+                "total_pttb": total_pttb,
+                "hcm_count": hcm_cnt,
+                "hcm_pct": _safe_pct(hcm_cnt, total_pttb),
+                "province_count": prov_cnt,
+                "province_pct": _safe_pct(prov_cnt, total_pttb),
+                "top_province": top_prov,
+                "all_provinces": all_provs,
+            }
+        )
+
+        # Table 3: Trả trước / Trả sau
+        months_map = {str(m): 0 for m in prepaid_columns}
+        if total_pttb:
+            for m_val, cnt in grp["prepaid_months"].value_counts().items():
+                km = str(int(m_val))
+                if km in months_map:
+                    months_map[km] = int(cnt)
+        postpaid_cnt = months_map.get("1", 0)
+        prepaid_cnt = total_pttb - postpaid_cnt
+        sm_t3_rows.append(
+            {
+                "branch_code": sm["branch_code"],
+                "pkd_code": sm["pkd_code"],
+                "saleman_name": sm["saleman_name"],
+                "total_pttb": total_pttb,
+                "months": months_map,
+                "postpaid_count": postpaid_cnt,
+                "prepaid_count": prepaid_cnt,
+                "prepaid_pct": _safe_pct(prepaid_cnt, total_pttb),
+                "postpaid_pct": _safe_pct(postpaid_cnt, total_pttb),
+            }
+        )
+
+        # Table 4: Doanh thu
+        inst_fee = float(grp["install_fee"].sum()) if total_pttb else 0.0
+        prep_amt = float(grp["prepaid_amount"].sum()) if total_pttb else 0.0
+        tot_rev = inst_fee + prep_amt
+        sm_t4_rows.append(
+            {
+                "branch_code": sm["branch_code"],
+                "pkd_code": sm["pkd_code"],
+                "saleman_name": sm["saleman_name"],
+                "total_pttb": total_pttb,
+                "install_fee": round(inst_fee, 0),
+                "prepaid_amount": round(prep_amt, 0),
+                "total_revenue": round(tot_rev, 0),
+                "avg_revenue": round(tot_rev / total_pttb, 0) if total_pttb else 0.0,
+            }
+        )
+
+        # Table 5: Theo gói dịch vụ
+        pkg_map = {pkg: 0 for pkg in package_columns}
+        if total_pttb:
+            for pkg_name, cnt in grp["package_name"].value_counts().items():
+                if pkg_name in pkg_map:
+                    c_int = int(cnt)
+                    pkg_map[pkg_name] = c_int
+                    sm_grand_packages[pkg_name] += c_int
+        sm_t5_rows.append(
+            {
+                "branch_code": sm["branch_code"],
+                "pkd_code": sm["pkd_code"],
+                "saleman_name": sm["saleman_name"],
+                "packages": pkg_map,
+                "total_pttb": total_pttb,
+            }
+        )
+
+    # Tổng cộng riêng cho Tab 2 Saleman (đã loại bỏ phòng Ecom + Dịch thuật + Prepaid)
+    sm_pttb = int(len(sm_filtered_df))
+    sm_online = int(sm_filtered_df["is_online"].sum()) if sm_pttb else 0
+    sm_normal = int(sm_filtered_df["is_normal"].sum()) if sm_pttb else 0
+    sm_term = int(sm_filtered_df["is_terminated"].sum()) if sm_pttb else 0
+    sm_hcm, sm_prov, sm_top_prov, sm_all_provs = _build_province_breakdown(sm_filtered_df, dataset.province_map)
+
+    sm_daily = {d: 0 for d in date_columns}
+    if sm_pttb:
+        for d_str, cnt in sm_filtered_df["created_date_str"].value_counts().items():
+            if d_str in sm_daily:
+                sm_daily[d_str] = int(cnt)
+
+    sm_months = {str(m): 0 for m in prepaid_columns}
+    if sm_pttb:
+        for m_val, cnt in sm_filtered_df["prepaid_months"].value_counts().items():
+            km = str(int(m_val))
+            if km in sm_months:
+                sm_months[km] = int(cnt)
+    sm_postpaid = sm_months.get("1", 0)
+    sm_prepaid = sm_pttb - sm_postpaid
+
+    sm_install = float(sm_filtered_df["install_fee"].sum()) if sm_pttb else 0.0
+    sm_prepaid_amt = float(sm_filtered_df["prepaid_amount"].sum()) if sm_pttb else 0.0
+    sm_revenue = sm_install + sm_prepaid_amt
+
+    saleman_tables = {
+        "table1": {
+            "rows": sm_t1_rows,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": "",
+                "saleman_name": f"{len(sm_t1_rows)} Saleman",
+                "seniority": "",
+                "plan": sm_plan_total,
+                "total_pttb": sm_pttb,
+                "completion_rate": _safe_pct(sm_normal, sm_plan_total),
+                "online_count": sm_online,
+                "normal_count": sm_normal,
+                "terminated_count": sm_term,
+                "daily": sm_daily,
+            },
+        },
+        "table2": {
+            "rows": sm_t2_rows,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": "",
+                "saleman_name": f"{len(sm_t2_rows)} Saleman",
+                "total_pttb": sm_pttb,
+                "hcm_count": sm_hcm,
+                "hcm_pct": _safe_pct(sm_hcm, sm_pttb),
+                "province_count": sm_prov,
+                "province_pct": _safe_pct(sm_prov, sm_pttb),
+                "top_province": sm_top_prov,
+                "all_provinces": sm_all_provs,
+            },
+        },
+        "table3": {
+            "rows": sm_t3_rows,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": "",
+                "saleman_name": f"{len(sm_t3_rows)} Saleman",
+                "total_pttb": sm_pttb,
+                "months": sm_months,
+                "postpaid_count": sm_postpaid,
+                "prepaid_count": sm_prepaid,
+                "prepaid_pct": _safe_pct(sm_prepaid, sm_pttb),
+                "postpaid_pct": _safe_pct(sm_postpaid, sm_pttb),
+            },
+        },
+        "table4": {
+            "rows": sm_t4_rows,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": "",
+                "saleman_name": f"{len(sm_t4_rows)} Saleman",
+                "total_pttb": sm_pttb,
+                "install_fee": round(sm_install, 0),
+                "prepaid_amount": round(sm_prepaid_amt, 0),
+                "total_revenue": round(sm_revenue, 0),
+                "avg_revenue": round(sm_revenue / sm_pttb, 0) if sm_pttb else 0.0,
+            },
+        },
+        "table5": {
+            "rows": sm_t5_rows,
+            "totals": {
+                "branch_code": "TỔNG CỘNG",
+                "pkd_code": "",
+                "saleman_name": f"{len(sm_t5_rows)} Saleman",
+                "packages": sm_grand_packages,
+                "total_pttb": sm_pttb,
+            },
+        },
+    }
+
+    # =========================================================================
+    # DỮ LIỆU BIỂU ĐỒ (Chart.js)
+    # =========================================================================
+    sorted_branch_keys = sorted(branch_agg.keys())
+    daily_online = {d: 0 for d in date_columns}
+    daily_normal = {d: 0 for d in date_columns}
+    if grand_pttb:
+        for d_str, cnt in df.loc[df["is_online"], "created_date_str"].value_counts().items():
+            if d_str in daily_online:
+                daily_online[d_str] = int(cnt)
+        for d_str, cnt in df.loc[df["is_normal"], "created_date_str"].value_counts().items():
+            if d_str in daily_normal:
+                daily_normal[d_str] = int(cnt)
+
+    top_salemen = sorted(sm_t1_rows, key=lambda r: (r["total_pttb"], r["normal_count"]), reverse=True)[:10]
+
+    charts = {
+        "branch_bar": {
+            "labels": sorted_branch_keys,
+            "pttb": [branch_agg[b]["total_pttb"] for b in sorted_branch_keys],
+            "normal": [branch_agg[b]["normal_count"] for b in sorted_branch_keys],
+            "plan": [branch_agg[b]["plan"] for b in sorted_branch_keys],
+        },
+        "daily_line": {
+            "labels": [f"{d[8:10]}/{d[5:7]}" for d in date_columns],
+            "pttb": [grand_daily[d] for d in date_columns],
+            "online": [daily_online[d] for d in date_columns],
+            "normal": [daily_normal[d] for d in date_columns],
+        },
+        "hcm_province_pie": {
+            "labels": ["Bán khu vực HCM", "Bán Tỉnh"],
+            "values": [grand_hcm, grand_prov],
+            "top_provinces": grand_all_provs[:8],
+        },
+        "contract_status_pie": {
+            "labels": ["HĐ đã online", "HĐ bình thường", "HĐ đã chấm dứt"],
+            "values": [grand_online, grand_normal, grand_term],
+        },
+        "top_salemen_bar": {
+            "labels": [r["saleman_name"] for r in top_salemen],
+            "pttb": [r["total_pttb"] for r in top_salemen],
+            "normal": [r["normal_count"] for r in top_salemen],
+            "plan": [r["plan"] for r in top_salemen],
+        },
+    }
+
+    kpi = KPISummary(
+        total_pttb=grand_pttb,
+        total_plan=grand_plan,
+        completion_rate=_safe_pct(grand_normal, grand_plan),
+        online_count=grand_online,
+        normal_count=grand_normal,
+        terminated_count=grand_term,
+        hcm_total=grand_hcm,
+        hcm_ratio=_safe_pct(grand_hcm, grand_pttb),
+        province_total=grand_prov,
+        total_revenue=round(grand_revenue, 0),
+    )
+
+    return DashboardPayload(
+        product=product,
+        date_from=eff_from.isoformat(),
+        date_to=eff_to.isoformat(),
+        selected_branches=selected_branches,
+        date_columns=date_columns,
+        prepaid_columns=prepaid_columns,
+        package_columns=package_columns,
+        kpi=kpi,
+        pkd_tables=pkd_tables,
+        saleman_tables=saleman_tables,
+        charts=charts,
+        status=build_status(dataset, cache_ttl_seconds=cache_ttl_seconds),
+    )

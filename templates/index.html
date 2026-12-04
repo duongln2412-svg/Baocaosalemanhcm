@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div x-data="businessDashboard()" x-init="init()" class="min-h-screen">
+  <!-- Thanh menu bên trái -->
+  {% include "partials/sidebar.html" %}
+
+  <!-- Khu vực nội dung chính -->
+  <div class="flex min-h-screen flex-col lg:pl-72">
+    <!-- Top header bar -->
+    <header class="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md">
+      <div class="flex items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+        <div class="flex items-center gap-3">
+          <button
+            @click="sidebarOpen = true"
+            class="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+            aria-label="Mở menu"
+          >
+            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+            </svg>
+          </button>
+
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg font-extrabold tracking-tight text-brand-900 sm:text-xl" x-text="activeTab === 'pkd' ? 'Tổng hợp Phòng Kinh Doanh' : 'Chi tiết Saleman'"></h1>
+              <span
+                :class="filters.product === 'INT' ? 'bg-brand-100 text-brand-800' : 'bg-accent-100 text-accent-700'"
+                class="rounded-full px-2.5 py-0.5 text-xs font-bold"
+                x-text="'Sản phẩm ' + filters.product"
+              ></span>
+            </div>
+            <p class="text-xs text-slate-500">
+              Kỳ báo cáo:
+              <strong class="text-slate-700" x-text="fmtDateVN(filters.date_from) + ' – ' + fmtDateVN(filters.date_to)"></strong>
+              • Phạm vi:
+              <strong class="text-slate-700" x-text="filters.branches.length ? filters.branches.join(', ') : 'Tất cả chi nhánh'"></strong>
+            </p>
+          </div>
+        </div>
+
+        <!-- Chuyển nhanh Tab trên mobile/desktop + trạng thái tải -->
+        <div class="hidden items-center gap-2 md:flex">
+          <div class="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 text-xs font-semibold">
+            <button
+              @click="selectTab('pkd')"
+              :class="activeTab === 'pkd' ? 'bg-white text-brand-900 shadow-sm' : 'text-slate-500 hover:text-brand-800'"
+              class="rounded-lg px-3 py-1.5 transition"
+            >
+              Phòng KD (4 bảng)
+            </button>
+            <button
+              @click="selectTab('saleman')"
+              :class="activeTab === 'saleman' ? 'bg-white text-brand-900 shadow-sm' : 'text-slate-500 hover:text-brand-800'"
+              class="rounded-lg px-3 py-1.5 transition"
+            >
+              Saleman (5 bảng)
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Nội dung báo cáo -->
+    <main class="flex-1 space-y-6 px-4 py-5 sm:px-6 lg:px-8">
+
+      <!-- Thông báo trạng thái / cảnh báo / lỗi thân thiện (không bao giờ sập trang) -->
+      <div x-show="status.error_message || status.is_demo || (status.warnings && status.warnings.length > 0)" x-cloak class="space-y-2">
+        <!-- Lỗi kết nối Google Sheets -->
+        <div
+          x-show="status.error_message"
+          class="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 shadow-sm"
+        >
+          <svg class="mt-0.5 h-5 w-5 shrink-0 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+          </svg>
+          <div>
+            <div class="font-bold">Không thể đọc trực tiếp từ Google Sheets</div>
+            <p class="mt-0.5" x-text="status.error_message"></p>
+          </div>
+        </div>
+
+        <!-- Banner chế độ DEMO -->
+        <div
+          x-show="status.is_demo"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-accent-200 bg-accent-50/90 px-4 py-2.5 text-xs text-accent-800"
+        >
+          <div class="flex items-center gap-2">
+            <span class="inline-flex h-2 w-2 rounded-full bg-accent-500"></span>
+            <span>
+              Đang hiển thị <strong>dữ liệu mẫu (DEMO)</strong> đúng cấu trúc Google Sheet.
+              Để đọc dữ liệu thật, cấu hình Service Account hoặc chia sẻ link CSV trong file <code class="rounded bg-white px-1.5 py-0.5 font-mono text-[11px]">.env</code> (xem <code class="rounded bg-white px-1.5 py-0.5 font-mono text-[11px]">README.md</code>).
+            </span>
+          </div>
+        </div>
+
+        <!-- Cảnh báo chuẩn hóa dữ liệu (trùng HĐ, thiếu cột...) -->
+        <div
+          x-show="status.warnings && status.warnings.length > 0"
+          class="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-800"
+        >
+          <div class="font-semibold">Lưu ý chuẩn hóa dữ liệu:</div>
+          <ul class="mt-1 list-disc pl-5 space-y-0.5">
+            <template x-for="(w, i) in status.warnings" :key="'warn-' + i">
+              <li x-text="w"></li>
+            </template>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Toast thông báo thành công / lỗi thao tác -->
+      <div
+        x-show="toast.visible"
+        x-transition
+        x-cloak
+        :class="toast.type === 'error' ? 'border-rose-200 bg-rose-600 text-white' : 'border-brand-700 bg-brand-900 text-white'"
+        class="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold shadow-2xl"
+      >
+        <span x-text="toast.message"></span>
+      </div>
+
+      <!-- Thanh bộ lọc dùng chung -->
+      {% include "partials/filter_bar.html" %}
+
+      <!-- Khu vực Upload & Đồng bộ Data INT / Data FPL -->
+      {% include "partials/upload_panel.html" %}
+
+      <!-- Hàng 7 thẻ KPI tổng hợp -->
+      {% include "partials/kpi_cards.html" %}
+
+      <!-- Loading Skeleton overlay nhẹ khi đang lọc -->
+      <div x-show="loading && !initialized" class="grid grid-cols-1 gap-4 py-8 text-center text-sm text-slate-500">
+        <div class="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-brand-200 border-t-brand-800"></div>
+        <div>Đang tải và tổng hợp dữ liệu báo cáo...</div>
+      </div>
+
+      <!-- Tab 1: Tổng hợp Phòng Kinh Doanh (4 table + 3 chart) -->
+      {% include "partials/tab_pkd.html" %}
+
+      <!-- Tab 2: Chi tiết Saleman (5 table + Top Salemen chart) -->
+      {% include "partials/tab_saleman.html" %}
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-200/70 bg-white/70 px-6 py-3 text-center text-xs text-slate-400">
+      Hệ thống Dashboard Báo cáo Kinh doanh • Kết nối Google Sheets (ID: <span class="font-mono">{{ spreadsheet_id }}</span>) • Cache {{ cache_ttl_minutes }} phút
+    </footer>
+  </div>
+</div>
+{% endblock %}

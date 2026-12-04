@@ -1,0 +1,13 @@
+.venv
+venv
+env
+.env
+.git
+.pytest_cache
+__pycache__
+*.pyc
+tests
+scripts
+credentials
+data
+run.bat

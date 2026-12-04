@@ -1,0 +1,524 @@
+<!-- ========================================================================
+     TAB 2: CHI TIẾT SALEMAN (Biểu đồ Top Saleman + 5 Table)
+     ======================================================================== -->
+<div x-show="activeTab === 'saleman'" x-transition.opacity class="space-y-6" x-cloak>
+
+  <!-- Biểu đồ Top 10 Saleman dẫn đầu -->
+  <section class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card animate-fade-up">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3 class="text-sm font-bold text-brand-900">Top 10 Saleman dẫn đầu về PTTB</h3>
+        <p class="text-xs text-slate-500">Tên saleman lấy theo cột "Tên IBB (theo inside)" — so sánh Tổng PTTB, HĐ bình thường và Kế hoạch</p>
+      </div>
+      <div class="flex items-center gap-2 text-xs">
+        <span class="rounded-lg bg-brand-50 px-2.5 py-1 font-semibold text-brand-700" x-text="'Tổng: ' + (salemanTables.table1?.rows?.length || 0) + ' Saleman'"></span>
+        <span class="rounded-lg bg-accent-50 px-2.5 py-1 font-semibold text-accent-700" x-text="filters.product"></span>
+      </div>
+    </div>
+    <div class="relative h-64">
+      <canvas id="chartTopSalemen"></canvas>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 1: PTTB TỪNG SALEMAN
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white">1</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB từng Saleman (chi tiết theo ngày)</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Tên theo "Tên IBB (theo inside)", kèm Thâm niên, Kế hoạch, Thực hiện lũy kế, Tỉ lệ hoàn thành và số lượng theo từng ngày.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <select x-model.number="tableState.sm1.pageSize" @change="tableState.sm1.page = 1" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
+          <option value="25">25 dòng/trang</option>
+          <option value="50">50 dòng/trang</option>
+          <option value="100">100 dòng/trang</option>
+          <option value="9999">Tất cả</option>
+        </select>
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.sm1.search"
+            @input="tableState.sm1.page = 1"
+            placeholder="Tìm tên saleman, PKD..."
+            class="w-48 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'sm_table1')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'sm_table1')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('sm1', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('sm1', 'branch_code')"></span></th>
+            <th @click="toggleSort('sm1', 'pkd_code')" class="sticky-col-2 min-w-[96px] cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('sm1', 'pkd_code')"></span></th>
+            <th @click="toggleSort('sm1', 'saleman_name')" class="min-w-[210px] cursor-pointer px-3 py-3 text-left">Tên Saleman <span x-text="sortIcon('sm1', 'saleman_name')"></span></th>
+            <th @click="toggleSort('sm1', 'seniority')" class="cursor-pointer px-3 py-3 text-left">Thâm niên <span x-text="sortIcon('sm1', 'seniority')"></span></th>
+            <th @click="toggleSort('sm1', 'plan')" class="cursor-pointer px-3 py-3 text-right">Kế hoạch <span x-text="sortIcon('sm1', 'plan')"></span></th>
+            <th @click="toggleSort('sm1', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">
+              <span x-text="filters.product + ' lũy kế'"></span> <span x-text="sortIcon('sm1', 'total_pttb')"></span>
+            </th>
+            <th @click="toggleSort('sm1', 'completion_rate')" class="min-w-[155px] cursor-pointer px-3 py-3 text-left">Tỉ lệ hoàn thành <span x-text="sortIcon('sm1', 'completion_rate')"></span></th>
+            <th @click="toggleSort('sm1', 'online_count')" class="cursor-pointer px-3 py-3 text-right">HĐ online <span x-text="sortIcon('sm1', 'online_count')"></span></th>
+            <th @click="toggleSort('sm1', 'normal_count')" class="cursor-pointer px-3 py-3 text-right">HĐ bình thường <span x-text="sortIcon('sm1', 'normal_count')"></span></th>
+            <th @click="toggleSort('sm1', 'terminated_count')" class="cursor-pointer px-3 py-3 text-right">HĐ chấm dứt <span x-text="sortIcon('sm1', 'terminated_count')"></span></th>
+            <template x-for="d in dateColumns" :key="'sm1-h-' + d">
+              <th @click="toggleSort('sm1', 'daily.' + d)" class="cursor-pointer px-2.5 py-3 text-right">
+                <span x-text="fmtDateShort(d)"></span>
+                <span x-text="sortIcon('sm1', 'daily.' + d)"></span>
+              </th>
+            </template>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPagedRows('sm1', salemanTables.table1?.rows || [])" :key="'sm1-r-' + row.branch_code + '-' + row.pkd_code + '-' + row.saleman_name + '-' + idx">
+            <tr :class="idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'" class="hover:bg-brand-50/40 transition-colors">
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900" x-text="row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5"><span class="rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span></td>
+              <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap" x-text="row.saleman_name"></td>
+              <td class="px-3 py-2.5 text-slate-500 whitespace-nowrap" x-text="row.seniority"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.plan)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5">
+                <div class="flex items-center gap-2">
+                  <div class="w-20 progress-track">
+                    <div
+                      class="progress-fill"
+                      :class="rateBarClass(row.completion_rate)"
+                      :style="'width:' + Math.min(100, Math.max(0, row.completion_rate)) + '%'"
+                    ></div>
+                  </div>
+                  <span :class="rateBadgeClass(row.completion_rate)" class="inline-flex min-w-[50px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums" x-text="fmtPct(row.completion_rate)"></span>
+                </div>
+              </td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-sky-700 font-medium" x-text="fmtInt(row.online_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-positive-700 font-semibold" x-text="fmtInt(row.normal_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-rose-600 font-medium" x-text="fmtInt(row.terminated_count)"></td>
+              <template x-for="d in dateColumns" :key="'sm1-c-' + idx + '-' + d">
+                <td :class="(row.daily?.[d] > 0) ? 'text-slate-800 font-semibold' : 'text-slate-300'" class="px-2.5 py-2.5 text-right tabular-nums" x-text="row.daily?.[d] ?? 0"></td>
+              </template>
+            </tr>
+          </template>
+        </tbody>
+
+        <tfoot x-show="salemanTables.table1 && salemanTables.table1.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3"></td>
+            <td class="px-3 py-3 text-brand-700" x-text="salemanTables.table1?.totals?.saleman_name || ''"></td>
+            <td class="px-3 py-3"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.plan)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3">
+              <span class="font-bold tabular-nums" x-text="fmtPct(salemanTables.table1?.totals?.completion_rate)"></span>
+            </td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.online_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.normal_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.terminated_count)"></td>
+            <template x-for="d in dateColumns" :key="'sm1-t-' + d">
+              <td class="px-2.5 py-3 text-right tabular-nums" x-text="salemanTables.table1?.totals?.daily?.[d] ?? 0"></td>
+            </template>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <!-- Thanh phân trang -->
+    <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+      <span x-text="paginationSummary('sm1', salemanTables.table1?.rows || [])"></span>
+      <div class="flex items-center gap-1.5">
+        <button @click="prevPage('sm1')" :disabled="tableState.sm1.page <= 1" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Trước</button>
+        <span class="px-2 font-semibold" x-text="'Trang ' + tableState.sm1.page + ' / ' + totalPages('sm1', salemanTables.table1?.rows || [])"></span>
+        <button @click="nextPage('sm1', salemanTables.table1?.rows || [])" :disabled="tableState.sm1.page >= totalPages('sm1', salemanTables.table1?.rows || [])" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Sau</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 2: PTTB TỪNG SALEMAN BÁN HCM VÀ BÁN TỈNH
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-accent-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-accent-600 text-xs font-bold text-white">2</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB từng Saleman bán HCM và bán tỉnh</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Số HĐ bán trong HCM, bán tỉnh và tỉnh saleman bán nhiều nhất (cho phép mở rộng xem chi tiết tỉnh).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.sm2.search"
+            @input="tableState.sm2.page = 1"
+            placeholder="Tìm saleman, tỉnh..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'sm_table2')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'sm_table2')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('sm2', 'branch_code')" class="cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('sm2', 'branch_code')"></span></th>
+            <th @click="toggleSort('sm2', 'pkd_code')" class="cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('sm2', 'pkd_code')"></span></th>
+            <th @click="toggleSort('sm2', 'saleman_name')" class="cursor-pointer px-3 py-3 text-left">Tên Saleman <span x-text="sortIcon('sm2', 'saleman_name')"></span></th>
+            <th @click="toggleSort('sm2', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('sm2', 'total_pttb')"></span></th>
+            <th @click="toggleSort('sm2', 'hcm_count')" class="cursor-pointer px-3 py-3 text-right">HĐ bán HCM <span x-text="sortIcon('sm2', 'hcm_count')"></span></th>
+            <th @click="toggleSort('sm2', 'hcm_pct')" class="cursor-pointer px-3 py-3 text-right">% HCM <span x-text="sortIcon('sm2', 'hcm_pct')"></span></th>
+            <th @click="toggleSort('sm2', 'province_count')" class="cursor-pointer px-3 py-3 text-right">HĐ bán Tỉnh <span x-text="sortIcon('sm2', 'province_count')"></span></th>
+            <th @click="toggleSort('sm2', 'province_pct')" class="cursor-pointer px-3 py-3 text-right">% Tỉnh <span x-text="sortIcon('sm2', 'province_pct')"></span></th>
+            <th class="px-3 py-3 text-left">Tỉnh bán nhiều nhất</th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPagedRows('sm2', salemanTables.table2?.rows || [])" :key="'sm2-r-' + idx + '-' + row.saleman_name">
+            <tr :class="idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'" class="hover:bg-brand-50/40 transition-colors">
+              <td class="px-3 py-2.5 font-semibold text-brand-900" x-text="row.branch_code"></td>
+              <td class="px-3 py-2.5"><span class="rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span></td>
+              <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap" x-text="row.saleman_name"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-brand-700" x-text="fmtInt(row.hcm_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-brand-600" x-text="fmtPct(row.hcm_pct)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-accent-700" x-text="fmtInt(row.province_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-accent-600" x-text="fmtPct(row.province_pct)"></td>
+              <td class="px-3 py-2.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <template x-if="row.top_province">
+                    <span class="inline-flex items-center gap-1 rounded-full bg-accent-50 px-2.5 py-0.5 font-semibold text-accent-700 ring-1 ring-accent-200">
+                      <span x-text="row.top_province.name"></span>
+                      <span class="rounded-full bg-accent-600 px-1.5 text-[10px] text-white" x-text="row.top_province.count"></span>
+                    </span>
+                  </template>
+                  <template x-if="!row.top_province">
+                    <span class="text-slate-400">—</span>
+                  </template>
+                  <button
+                    x-show="row.all_provinces && row.all_provinces.length > 1"
+                    type="button"
+                    @click="toggleProvinceExpand('sm_' + row.saleman_name + '_' + row.pkd_code)"
+                    class="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-50"
+                    x-text="expandedProvinces['sm_' + row.saleman_name + '_' + row.pkd_code] ? 'Thu gọn' : ('+' + (row.all_provinces.length - 1) + ' tỉnh')"
+                  ></button>
+                </div>
+                <div
+                  x-show="expandedProvinces['sm_' + row.saleman_name + '_' + row.pkd_code]"
+                  x-transition
+                  class="mt-1.5 flex flex-wrap gap-1 rounded-xl border border-slate-200/80 bg-slate-50 p-1.5"
+                >
+                  <template x-for="p in row.all_provinces" :key="row.saleman_name + '-' + p.code">
+                    <span class="rounded-md bg-white px-2 py-0.5 text-[11px] text-slate-700 ring-1 ring-slate-200/70">
+                      <span x-text="p.name"></span>: <strong x-text="p.count"></strong>
+                    </span>
+                  </template>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+
+        <tfoot x-show="salemanTables.table2 && salemanTables.table2.totals">
+          <tr>
+            <td class="px-3 py-3">TỔNG CỘNG</td>
+            <td class="px-3 py-3"></td>
+            <td class="px-3 py-3 text-brand-700" x-text="salemanTables.table2?.totals?.saleman_name || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table2?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table2?.totals?.hcm_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table2?.totals?.hcm_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table2?.totals?.province_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table2?.totals?.province_pct)"></td>
+            <td class="px-3 py-3" x-text="salemanTables.table2?.totals?.top_province ? (salemanTables.table2.totals.top_province.name + ' (' + salemanTables.table2.totals.top_province.count + ')') : '—'"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+      <span x-text="paginationSummary('sm2', salemanTables.table2?.rows || [])"></span>
+      <div class="flex items-center gap-1.5">
+        <button @click="prevPage('sm2')" :disabled="tableState.sm2.page <= 1" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Trước</button>
+        <span class="px-2 font-semibold" x-text="'Trang ' + tableState.sm2.page + ' / ' + totalPages('sm2', salemanTables.table2?.rows || [])"></span>
+        <button @click="nextPage('sm2', salemanTables.table2?.rows || [])" :disabled="tableState.sm2.page >= totalPages('sm2', salemanTables.table2?.rows || [])" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Sau</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 3: PTTB TỪNG SALEMAN THEO TRẢ TRƯỚC / TRẢ SAU
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-700 text-xs font-bold text-white">3</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB từng Saleman theo trả trước / trả sau</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Phân nhóm theo "Số tháng trả trước" (ô trống = 1 tháng trả sau).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.sm3.search"
+            @input="tableState.sm3.page = 1"
+            placeholder="Tìm tên saleman, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'sm_table3')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'sm_table3')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('sm3', 'branch_code')" class="cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('sm3', 'branch_code')"></span></th>
+            <th @click="toggleSort('sm3', 'pkd_code')" class="cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('sm3', 'pkd_code')"></span></th>
+            <th @click="toggleSort('sm3', 'saleman_name')" class="cursor-pointer px-3 py-3 text-left">Tên Saleman <span x-text="sortIcon('sm3', 'saleman_name')"></span></th>
+            <th @click="toggleSort('sm3', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('sm3', 'total_pttb')"></span></th>
+            <template x-for="m in prepaidColumns" :key="'sm3-h-' + m">
+              <th @click="toggleSort('sm3', 'months.' + m)" class="cursor-pointer px-3 py-3 text-right">
+                <span x-text="m === 1 ? '1 tháng (Trả sau)' : (m + ' tháng')"></span>
+                <span x-text="sortIcon('sm3', 'months.' + m)"></span>
+              </th>
+            </template>
+            <th @click="toggleSort('sm3', 'prepaid_count')" class="cursor-pointer px-3 py-3 text-right">Tổng trả trước <span x-text="sortIcon('sm3', 'prepaid_count')"></span></th>
+            <th @click="toggleSort('sm3', 'prepaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả trước <span x-text="sortIcon('sm3', 'prepaid_pct')"></span></th>
+            <th @click="toggleSort('sm3', 'postpaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả sau <span x-text="sortIcon('sm3', 'postpaid_pct')"></span></th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPagedRows('sm3', salemanTables.table3?.rows || [])" :key="'sm3-r-' + idx + '-' + row.saleman_name">
+            <tr :class="idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'" class="hover:bg-brand-50/40 transition-colors">
+              <td class="px-3 py-2.5 font-semibold text-brand-900" x-text="row.branch_code"></td>
+              <td class="px-3 py-2.5"><span class="rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span></td>
+              <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap" x-text="row.saleman_name"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold" x-text="fmtInt(row.total_pttb)"></td>
+              <template x-for="m in prepaidColumns" :key="'sm3-c-' + idx + '-' + m">
+                <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtInt(row.months?.[String(m)] ?? 0)"></td>
+              </template>
+              <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-positive-700" x-text="fmtInt(row.prepaid_count)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums"><span class="rounded-full bg-positive-50 px-2 py-0.5 font-bold text-positive-700" x-text="fmtPct(row.prepaid_pct)"></span></td>
+              <td class="px-3 py-2.5 text-right tabular-nums"><span class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600" x-text="fmtPct(row.postpaid_pct)"></span></td>
+            </tr>
+          </template>
+        </tbody>
+
+        <tfoot x-show="salemanTables.table3 && salemanTables.table3.totals">
+          <tr>
+            <td class="px-3 py-3">TỔNG CỘNG</td>
+            <td class="px-3 py-3"></td>
+            <td class="px-3 py-3 text-brand-700" x-text="salemanTables.table3?.totals?.saleman_name || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table3?.totals?.total_pttb)"></td>
+            <template x-for="m in prepaidColumns" :key="'sm3-t-' + m">
+              <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table3?.totals?.months?.[String(m)] ?? 0)"></td>
+            </template>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table3?.totals?.prepaid_count)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table3?.totals?.prepaid_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table3?.totals?.postpaid_pct)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+      <span x-text="paginationSummary('sm3', salemanTables.table3?.rows || [])"></span>
+      <div class="flex items-center gap-1.5">
+        <button @click="prevPage('sm3')" :disabled="tableState.sm3.page <= 1" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Trước</button>
+        <span class="px-2 font-semibold" x-text="'Trang ' + tableState.sm3.page + ' / ' + totalPages('sm3', salemanTables.table3?.rows || [])"></span>
+        <button @click="nextPage('sm3', salemanTables.table3?.rows || [])" :disabled="tableState.sm3.page >= totalPages('sm3', salemanTables.table3?.rows || [])" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Sau</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 4: PTTB TỪNG SALEMAN THEO DOANH THU
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-positive-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-positive-600 text-xs font-bold text-white">4</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB từng Saleman theo doanh thu</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Tổng Tiền hòa mạng, Số tiền trả trước, Tổng doanh thu và Doanh thu BQ/HĐ (VNĐ).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.sm4.search"
+            @input="tableState.sm4.page = 1"
+            placeholder="Tìm tên saleman, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'sm_table4')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'sm_table4')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('sm4', 'branch_code')" class="cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('sm4', 'branch_code')"></span></th>
+            <th @click="toggleSort('sm4', 'pkd_code')" class="cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('sm4', 'pkd_code')"></span></th>
+            <th @click="toggleSort('sm4', 'saleman_name')" class="cursor-pointer px-3 py-3 text-left">Tên Saleman <span x-text="sortIcon('sm4', 'saleman_name')"></span></th>
+            <th @click="toggleSort('sm4', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng PTTB <span x-text="sortIcon('sm4', 'total_pttb')"></span></th>
+            <th @click="toggleSort('sm4', 'install_fee')" class="cursor-pointer px-3 py-3 text-right">Tiền hòa mạng <span x-text="sortIcon('sm4', 'install_fee')"></span></th>
+            <th @click="toggleSort('sm4', 'prepaid_amount')" class="cursor-pointer px-3 py-3 text-right">Số tiền trả trước <span x-text="sortIcon('sm4', 'prepaid_amount')"></span></th>
+            <th @click="toggleSort('sm4', 'total_revenue')" class="cursor-pointer px-3 py-3 text-right">Tổng doanh thu <span x-text="sortIcon('sm4', 'total_revenue')"></span></th>
+            <th @click="toggleSort('sm4', 'avg_revenue')" class="cursor-pointer px-3 py-3 text-right">BQ / HĐ <span x-text="sortIcon('sm4', 'avg_revenue')"></span></th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPagedRows('sm4', salemanTables.table4?.rows || [])" :key="'sm4-r-' + idx + '-' + row.saleman_name">
+            <tr :class="idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'" class="hover:bg-brand-50/40 transition-colors">
+              <td class="px-3 py-2.5 font-semibold text-brand-900" x-text="row.branch_code"></td>
+              <td class="px-3 py-2.5"><span class="rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span></td>
+              <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap" x-text="row.saleman_name"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.install_fee)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.prepaid_amount)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-positive-700" x-text="fmtVnd(row.total_revenue)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums text-brand-800 font-medium" x-text="fmtVnd(row.avg_revenue)"></td>
+            </tr>
+          </template>
+        </tbody>
+
+        <tfoot x-show="salemanTables.table4 && salemanTables.table4.totals">
+          <tr>
+            <td class="px-3 py-3">TỔNG CỘNG</td>
+            <td class="px-3 py-3"></td>
+            <td class="px-3 py-3 text-brand-700" x-text="salemanTables.table4?.totals?.saleman_name || ''"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table4?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(salemanTables.table4?.totals?.install_fee)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(salemanTables.table4?.totals?.prepaid_amount)"></td>
+            <td class="px-3 py-3 text-right tabular-nums text-positive-700" x-text="fmtVnd(salemanTables.table4?.totals?.total_revenue)"></td>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(salemanTables.table4?.totals?.avg_revenue)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+      <span x-text="paginationSummary('sm4', salemanTables.table4?.rows || [])"></span>
+      <div class="flex items-center gap-1.5">
+        <button @click="prevPage('sm4')" :disabled="tableState.sm4.page <= 1" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Trước</button>
+        <span class="px-2 font-semibold" x-text="'Trang ' + tableState.sm4.page + ' / ' + totalPages('sm4', salemanTables.table4?.rows || [])"></span>
+        <button @click="nextPage('sm4', salemanTables.table4?.rows || [])" :disabled="tableState.sm4.page >= totalPages('sm4', salemanTables.table4?.rows || [])" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Sau</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================================
+       TABLE 5: PTTB TỪNG SALEMAN THEO GÓI DỊCH VỤ
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-indigo-50/60 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-800 text-xs font-bold text-white">5</span>
+          <h2 class="text-base font-bold text-brand-900">PTTB từng Saleman theo Gói dịch vụ</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Mỗi gói dịch vụ thực tế trong dữ liệu hiển thị thành một cột số lượng, kèm cột Tổng cộng.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="relative">
+          <input
+            type="text"
+            x-model="tableState.sm5.search"
+            @input="tableState.sm5.page = 1"
+            placeholder="Tìm tên saleman, PKD..."
+            class="w-44 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+          />
+          <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+          </svg>
+        </div>
+        <button @click="exportFile('excel', 'sm_table5')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+        <button @click="exportFile('csv', 'sm_table5')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+      </div>
+    </div>
+
+    <div class="table-scroll-container">
+      <table class="report-table text-xs">
+        <thead>
+          <tr>
+            <th @click="toggleSort('sm5', 'branch_code')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-left">Chi nhánh <span x-text="sortIcon('sm5', 'branch_code')"></span></th>
+            <th @click="toggleSort('sm5', 'pkd_code')" class="sticky-col-2 min-w-[96px] cursor-pointer px-3 py-3 text-left">Phòng KD <span x-text="sortIcon('sm5', 'pkd_code')"></span></th>
+            <th @click="toggleSort('sm5', 'saleman_name')" class="min-w-[210px] cursor-pointer px-3 py-3 text-left">Tên Saleman <span x-text="sortIcon('sm5', 'saleman_name')"></span></th>
+            <template x-for="pkg in packageColumns" :key="'sm5-h-' + pkg">
+              <th @click="toggleSort('sm5', 'packages.' + pkg)" class="cursor-pointer px-3 py-3 text-right">
+                <span x-text="pkg"></span> <span x-text="sortIcon('sm5', 'packages.' + pkg)"></span>
+              </th>
+            </template>
+            <th @click="toggleSort('sm5', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">Tổng cộng <span x-text="sortIcon('sm5', 'total_pttb')"></span></th>
+          </tr>
+        </thead>
+
+        <tbody class="divide-y divide-slate-100">
+          <template x-for="(row, idx) in getPagedRows('sm5', salemanTables.table5?.rows || [])" :key="'sm5-r-' + idx + '-' + row.saleman_name">
+            <tr :class="idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'" class="hover:bg-brand-50/40 transition-colors">
+              <td class="sticky-col-1 px-3 py-2.5 font-semibold text-brand-900" x-text="row.branch_code"></td>
+              <td class="sticky-col-2 px-3 py-2.5"><span class="rounded-md bg-brand-50 px-2 py-0.5 font-semibold text-brand-800" x-text="row.pkd_code"></span></td>
+              <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap" x-text="row.saleman_name"></td>
+              <template x-for="pkg in packageColumns" :key="'sm5-c-' + idx + '-' + pkg">
+                <td :class="(row.packages?.[pkg] > 0) ? 'text-slate-800 font-semibold' : 'text-slate-300'" class="px-3 py-2.5 text-right tabular-nums" x-text="row.packages?.[pkg] ?? 0"></td>
+              </template>
+              <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+            </tr>
+          </template>
+        </tbody>
+
+        <tfoot x-show="salemanTables.table5 && salemanTables.table5.totals">
+          <tr>
+            <td class="sticky-col-1 px-3 py-3">TỔNG CỘNG</td>
+            <td class="sticky-col-2 px-3 py-3"></td>
+            <td class="px-3 py-3 text-brand-700" x-text="salemanTables.table5?.totals?.saleman_name || ''"></td>
+            <template x-for="pkg in packageColumns" :key="'sm5-t-' + pkg">
+              <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table5?.totals?.packages?.[pkg] ?? 0)"></td>
+            </template>
+            <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table5?.totals?.total_pttb)"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="flex items-center justify-between border-t border-slate-100 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+      <span x-text="paginationSummary('sm5', salemanTables.table5?.rows || [])"></span>
+      <div class="flex items-center gap-1.5">
+        <button @click="prevPage('sm5')" :disabled="tableState.sm5.page <= 1" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Trước</button>
+        <span class="px-2 font-semibold" x-text="'Trang ' + tableState.sm5.page + ' / ' + totalPages('sm5', salemanTables.table5?.rows || [])"></span>
+        <button @click="nextPage('sm5', salemanTables.table5?.rows || [])" :disabled="tableState.sm5.page >= totalPages('sm5', salemanTables.table5?.rows || [])" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold hover:bg-slate-100 disabled:opacity-40">Sau</button>
+      </div>
+    </div>
+  </section>
+</div>

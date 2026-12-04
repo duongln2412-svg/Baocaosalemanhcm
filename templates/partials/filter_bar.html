@@ -1,0 +1,227 @@
+<!-- Thanh bộ lọc dùng chung trên đầu mỗi tab -->
+<section class="spotlight-card rounded-2xl border border-slate-200/90 bg-white/95 p-4 shadow-card backdrop-blur-sm sm:p-5 animate-fade-up">
+  <div class="flex flex-col gap-4">
+    <!-- Hàng 1: Các điều khiển lọc -->
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-12 xl:items-end">
+      <!-- Chọn Chi nhánh (Multi-select dropdown) -->
+      <div class="relative xl:col-span-3" @click.outside="branchDropdownOpen = false">
+        <label class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Chi nhánh
+        </label>
+        <button
+          type="button"
+          @click="branchDropdownOpen = !branchDropdownOpen"
+          class="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm font-medium text-slate-800 transition hover:border-brand-500 hover:bg-white focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+        >
+          <span class="truncate" x-text="branchSelectionLabel()"></span>
+          <svg
+            :class="branchDropdownOpen ? 'rotate-180' : ''"
+            class="ml-2 h-4 w-4 shrink-0 text-slate-400 transition-transform"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+          </svg>
+        </button>
+
+        <!-- Dropdown chọn 1, nhiều hoặc tất cả -->
+        <div
+          x-show="branchDropdownOpen"
+          x-transition
+          x-cloak
+          class="absolute left-0 right-0 z-40 mt-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl"
+        >
+          <div class="mb-2 flex items-center justify-between border-b border-slate-100 pb-2 text-xs">
+            <button
+              type="button"
+              @click="draftFilters.branches = []"
+              class="font-semibold text-brand-700 hover:text-brand-900"
+            >
+              Chọn tất cả
+            </button>
+            <button
+              type="button"
+              @click="draftFilters.branches = [...availableBranches]"
+              class="font-medium text-slate-500 hover:text-slate-700"
+            >
+              Đánh dấu hết
+            </button>
+          </div>
+          <div class="max-h-56 overflow-y-auto space-y-1 pr-1">
+            <template x-for="b in availableBranches" :key="b">
+              <label class="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-brand-50">
+                <input
+                  type="checkbox"
+                  :value="b"
+                  x-model="draftFilters.branches"
+                  class="h-4 w-4 rounded border-slate-300 text-brand-700 focus:ring-brand-500"
+                />
+                <span class="font-medium text-slate-700" x-text="b"></span>
+              </label>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- Từ ngày -->
+      <div class="xl:col-span-2">
+        <label class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Từ ngày (Ngày tạo HĐ)
+        </label>
+        <input
+          type="date"
+          x-model="draftFilters.date_from"
+          @change="activePreset = 'custom'"
+          class="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-medium text-slate-800 transition hover:border-brand-500 hover:bg-white focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+        />
+      </div>
+
+      <!-- Đến ngày -->
+      <div class="xl:col-span-2">
+        <label class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Đến ngày
+        </label>
+        <input
+          type="date"
+          x-model="draftFilters.date_to"
+          @change="activePreset = 'custom'"
+          class="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-sm font-medium text-slate-800 transition hover:border-brand-500 hover:bg-white focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
+        />
+      </div>
+
+      <!-- Chọn Sản phẩm (INT / FPL) -->
+      <div class="xl:col-span-2">
+        <label class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Sản phẩm
+        </label>
+        <div class="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+          <button
+            type="button"
+            @click="draftFilters.product = 'INT'"
+            :class="draftFilters.product === 'INT'
+              ? 'bg-brand-900 text-white shadow-sm'
+              : 'text-slate-600 hover:text-brand-900'"
+            class="rounded-lg py-1.5 text-sm font-bold transition-all"
+          >
+            INT
+          </button>
+          <button
+            type="button"
+            @click="draftFilters.product = 'FPL'"
+            :class="draftFilters.product === 'FPL'
+              ? 'bg-accent-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-accent-700'"
+            class="rounded-lg py-1.5 text-sm font-bold transition-all"
+          >
+            FPL
+          </button>
+        </div>
+      </div>
+
+      <!-- Nút hành động chính: Áp dụng & Đặt lại -->
+      <div class="flex flex-wrap items-center gap-2 xl:col-span-3 xl:justify-end">
+        <button
+          type="button"
+          @click="applyFilters()"
+          :disabled="loading"
+          class="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:bg-brand-800 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 xl:flex-none"
+        >
+          <svg x-show="loading" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+          </svg>
+          <svg x-show="!loading" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 01-.659 1.591l-5.432 5.432a2.25 2.25 0 00-.659 1.591v2.927a2.25 2.25 0 01-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 00-.659-1.591L3.659 7.409A2.25 2.25 0 013 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0112 3z" />
+          </svg>
+          <span x-text="loading ? 'Đang lọc...' : 'Áp dụng'"></span>
+        </button>
+
+        <button
+          type="button"
+          @click="resetFilters()"
+          :disabled="loading"
+          class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 transition-all hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60"
+        >
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3" />
+          </svg>
+          <span>Đặt lại</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Hàng 2: Preset mốc thời gian + Nút Làm mới dữ liệu & Xuất Excel tổng hợp -->
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="mr-1 text-xs font-medium text-slate-500">Mốc nhanh:</span>
+        <template x-for="preset in datePresets" :key="preset.id">
+          <button
+            type="button"
+            @click="applyDatePreset(preset.id)"
+            :class="activePreset === preset.id
+              ? 'bg-brand-50 text-brand-800 border-brand-300 ring-1 ring-brand-200 font-semibold'
+              : 'bg-white text-slate-600 border-slate-200 hover:border-brand-300 hover:text-brand-800'"
+            class="rounded-full border px-3 py-1 text-xs transition-all active:scale-95"
+            x-text="preset.label"
+          ></button>
+        </template>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Nút mở khu vực Upload Data INT / Data FPL -->
+        <button
+          type="button"
+          @click="uploadPanelOpen = !uploadPanelOpen"
+          :class="uploadPanelOpen
+            ? 'bg-brand-900 text-white border-brand-900 shadow-sm'
+            : 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100'"
+          class="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.98]"
+        >
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+          </svg>
+          <span>Upload Data INT / FPL</span>
+          <span
+            x-show="status.staged_products && status.staged_products.length > 0"
+            class="inline-flex h-2 w-2 rounded-full bg-accent-500"
+            title="Đang có dữ liệu upload tạm tại máy"
+          ></span>
+        </button>
+
+        <!-- Nút Làm mới dữ liệu (bỏ cache 5 phút) -->
+        <button
+          type="button"
+          @click="refreshData()"
+          :disabled="refreshing"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-accent-200 bg-accent-50 px-3.5 py-2 text-xs font-semibold text-accent-700 transition-all hover:bg-accent-100 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <svg
+            :class="refreshing ? 'animate-spin' : ''"
+            class="h-4 w-4"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+          </svg>
+          <span x-text="refreshing ? 'Đang tải lại Sheets...' : 'Làm mới dữ liệu'"></span>
+        </button>
+
+        <!-- Nút Xuất Excel tổng hợp -->
+        <button
+          type="button"
+          @click="exportFile('excel', activeTab === 'pkd' ? 'pkd_all' : 'sm_all')"
+          class="inline-flex items-center gap-1.5 rounded-xl bg-positive-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-positive-700 active:scale-[0.98]"
+        >
+          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+          </svg>
+          <span>Xuất Excel</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</section>
