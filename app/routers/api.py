@@ -86,6 +86,17 @@ def api_refresh() -> DashboardMeta:
     return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)
 
 
+def _require_admin(request: Request) -> str:
+    """Chặn các API quản trị (chỉnh sửa/upload/xuất dữ liệu) nếu chưa đăng nhập Admin."""
+    username = get_current_admin(request, settings=_settings)
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ tài khoản Quản trị viên (Admin) mới được phép thực hiện thao tác này.",
+        )
+    return username
+
+
 @router.get("/export/excel")
 def api_export_excel(
     table: str = Query(default="all", description="Mã bảng cần xuất hoặc 'all'"),
@@ -93,8 +104,9 @@ def api_export_excel(
     branches: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    _admin: str = Depends(_require_admin),
 ) -> Response:
-    """Xuất file Excel (.xlsx) theo đúng bộ lọc đang áp dụng."""
+    """Xuất file Excel (.xlsx) theo đúng bộ lọc đang áp dụng (chỉ dành cho Admin)."""
     dataset = get_dataset(force_refresh=False)
     payload = build_dashboard_payload(
         dataset=dataset,
@@ -124,8 +136,9 @@ def api_export_csv(
     branches: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    _admin: str = Depends(_require_admin),
 ) -> Response:
-    """Xuất file CSV (UTF-8 BOM) cho một bảng cụ thể."""
+    """Xuất file CSV (UTF-8 BOM) cho một bảng cụ thể (chỉ dành cho Admin)."""
     dataset = get_dataset(force_refresh=False)
     payload = build_dashboard_payload(
         dataset=dataset,
@@ -146,17 +159,6 @@ def api_export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
-
-
-def _require_admin(request: Request) -> str:
-    """Chặn các API chỉnh sửa/upload nếu chưa đăng nhập bằng tài khoản Quản trị viên (Admin)."""
-    username = get_current_admin(request, settings=_settings)
-    if not username:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ tài khoản Quản trị viên (Admin) mới được phép chỉnh sửa và cập nhật dữ liệu.",
-        )
-    return username
 
 
 @router.get("/auth/me", response_model=AuthStatusResponse)

@@ -474,9 +474,14 @@ function businessDashboard(initialAuth = {}) {
     },
 
     // =========================================================================
-    // XUẤT EXCEL / CSV
+    // XUẤT EXCEL / CSV (CHỈ DÀNH CHO ADMIN)
     // =========================================================================
     exportFile(format, tableKey) {
+      if (!this.auth.is_admin) {
+        this.showToast('Chỉ tài khoản Quản trị viên (Admin) mới được phép xuất dữ liệu.', 'error');
+        this.openLoginModal();
+        return;
+      }
       const params = this.buildQueryParams();
       params.set('table', tableKey);
       const url = `/api/export/${format}?` + params.toString();

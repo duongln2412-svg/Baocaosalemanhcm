@@ -563,13 +563,15 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
 
     client = TestClient(app)
 
-    # Người xem (chưa đăng nhập Admin) -> bị chặn 403 khi gọi upload/download/delete
+    # Người xem (chưa đăng nhập Admin) -> bị chặn 403 khi gọi upload/export/download/delete
     assert client.get("/api/auth/me").json() == {"is_admin": False, "role": "viewer", "username": None}
     blocked = client.post(
         "/api/upload",
         files={"file_int": ("upload_int.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
     )
     assert blocked.status_code == 403
+    assert client.get("/api/export/excel?table=all&product=INT").status_code == 403
+    assert client.get("/api/export/csv?table=pkd_table1&product=INT").status_code == 403
     assert client.get("/api/upload/staged/INT/download").status_code == 403
     assert client.delete("/api/upload/staged/INT").status_code == 403
 
@@ -602,6 +604,10 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     dl = client.get("/api/upload/staged/INT/download")
     assert dl.status_code == 200
     assert "BDA0003" in dl.text
+
+    # Admin được phép xuất Excel & CSV
+    assert client.get("/api/export/excel?table=pkd_table1&product=INT").status_code == 200
+    assert client.get("/api/export/csv?table=pkd_table1&product=INT").status_code == 200
 
     clr = client.delete("/api/upload/staged/INT")
     assert clr.status_code == 200
