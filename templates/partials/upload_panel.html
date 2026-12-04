@@ -1,4 +1,5 @@
-<!-- Khu vực Upload & Đồng bộ Dữ liệu Data INT (gid=1845055220) và Data FPL (gid=754259086) -->
+<!-- Khu vực Upload & Đồng bộ Dữ liệu Data INT (gid=1845055220) và Data FPL (gid=754259086) — Chỉ dành cho Admin -->
+<template x-if="auth.is_admin">
 <section
   x-show="uploadPanelOpen"
   x-transition
@@ -273,3 +274,4 @@
     </template>
   </div>
 </section>
+</template>

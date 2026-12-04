@@ -6,8 +6,20 @@
 // Giữ instance Chart.js ngoài reactive Proxy của Alpine để tránh lỗi xung đột Proxy
 const _chartInstances = {};
 
-function businessDashboard() {
+function businessDashboard(initialAuth = {}) {
   return {
+    // Phân quyền Admin / Người xem
+    auth: {
+      is_admin: Boolean(initialAuth.is_admin),
+      role: initialAuth.is_admin ? 'admin' : 'viewer',
+      username: initialAuth.username || null,
+    },
+    loginModalOpen: false,
+    loginLoading: false,
+    loginError: '',
+    showPassword: false,
+    loginForm: { username: 'admin', password: '' },
+
     // Điều hướng & UI state
     activeTab: 'pkd',
     sidebarOpen: false,
@@ -109,9 +121,79 @@ function businessDashboard() {
     // KHỞI TẠO & GỌI API
     // =========================================================================
     async init() {
-      await this.loadMeta();
+      await Promise.all([this.loadAuthStatus(), this.loadMeta()]);
       await this.fetchDashboard();
       this.initialized = true;
+    },
+
+    async loadAuthStatus() {
+      try {
+        const res = await fetch('/api/auth/me');
+        if (!res.ok) return;
+        const data = await res.json();
+        this.auth = {
+          is_admin: Boolean(data.is_admin),
+          role: data.role || (data.is_admin ? 'admin' : 'viewer'),
+          username: data.username || null,
+        };
+        if (!this.auth.is_admin) {
+          this.uploadPanelOpen = false;
+        }
+      } catch (_) {
+        // Giữ nguyên trạng thái phân quyền ban đầu
+      }
+    },
+
+    openLoginModal() {
+      this.loginError = '';
+      this.loginForm.password = '';
+      this.showPassword = false;
+      this.loginModalOpen = true;
+    },
+
+    async submitAdminLogin() {
+      this.loginLoading = true;
+      this.loginError = '';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: this.loginForm.username,
+            password: this.loginForm.password,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || 'Đăng nhập thất bại');
+        }
+        this.auth = {
+          is_admin: true,
+          role: 'admin',
+          username: data.username || this.loginForm.username,
+        };
+        this.loginModalOpen = false;
+        this.loginForm.password = '';
+        this.showToast(`Đã đăng nhập quyền Admin (${this.auth.username}).`);
+      } catch (err) {
+        this.loginError = err.message || 'Sai tên đăng nhập hoặc mật khẩu.';
+      } finally {
+        this.loginLoading = false;
+      }
+    },
+
+    async logoutAdmin() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+      } catch (_) {
+        // Bỏ qua lỗi mạng khi đăng xuất
+      }
+      this.auth = { is_admin: false, role: 'viewer', username: null };
+      this.uploadPanelOpen = false;
+      this.uploadResults = [];
+      this.clearUploadFile('int');
+      this.clearUploadFile('fpl');
+      this.showToast('Đã đăng xuất về chế độ Người xem.');
     },
 
     async loadMeta() {

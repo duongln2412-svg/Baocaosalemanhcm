@@ -170,25 +170,27 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <!-- Nút mở khu vực Upload Data INT / Data FPL -->
-        <button
-          type="button"
-          @click="uploadPanelOpen = !uploadPanelOpen"
-          :class="uploadPanelOpen
-            ? 'bg-brand-900 text-white border-brand-900 shadow-sm'
-            : 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100'"
-          class="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.98]"
-        >
-          <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-          </svg>
-          <span>Upload Data INT / FPL</span>
-          <span
-            x-show="status.staged_products && status.staged_products.length > 0"
-            class="inline-flex h-2 w-2 rounded-full bg-accent-500"
-            title="Đang có dữ liệu upload tạm tại máy"
-          ></span>
-        </button>
+        <!-- Nút mở khu vực Upload Data INT / Data FPL (chỉ hiển thị với Admin) -->
+        <template x-if="auth.is_admin">
+          <button
+            type="button"
+            @click="uploadPanelOpen = !uploadPanelOpen"
+            :class="uploadPanelOpen
+              ? 'bg-brand-900 text-white border-brand-900 shadow-sm'
+              : 'border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100'"
+            class="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all active:scale-[0.98]"
+          >
+            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+            </svg>
+            <span>Upload Data INT / FPL</span>
+            <span
+              x-show="status.staged_products && status.staged_products.length > 0"
+              class="inline-flex h-2 w-2 rounded-full bg-accent-500"
+              title="Đang có dữ liệu upload tạm tại máy"
+            ></span>
+          </button>
+        </template>
 
         <!-- Nút Làm mới dữ liệu (bỏ cache 5 phút) -->
         <button

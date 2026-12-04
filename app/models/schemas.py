@@ -58,6 +58,21 @@ class UploadBatchResponse(BaseModel):
     status: DataSourceStatus
 
 
+class AdminLoginRequest(BaseModel):
+    """Thông tin đăng nhập quyền Quản trị viên (Admin)."""
+
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+
+class AuthStatusResponse(BaseModel):
+    """Trạng thái phân quyền hiện tại của người dùng."""
+
+    is_admin: bool = False
+    role: Literal["admin", "viewer"] = "viewer"
+    username: Optional[str] = None
+
+
 class KPISummary(BaseModel):
     """7 thẻ KPI tổng hợp hiển thị ở đầu trang."""
 

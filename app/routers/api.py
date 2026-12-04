@@ -5,11 +5,13 @@ from __future__ import annotations
 from datetime import date
 from typing import List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import Response
 
 from app.config import get_settings
 from app.models.schemas import (
+    AdminLoginRequest,
+    AuthStatusResponse,
     DashboardMeta,
     DashboardPayload,
     ProductType,
@@ -17,6 +19,13 @@ from app.models.schemas import (
     UploadItemResult,
 )
 from app.services.analytics import build_dashboard_payload, build_meta, build_status
+from app.services.auth import (
+    ADMIN_COOKIE_NAME,
+    ADMIN_SESSION_TTL_SECONDS,
+    create_admin_session_token,
+    get_current_admin,
+    verify_admin_credentials,
+)
 from app.services.cache import TTLCache
 from app.services.exporter import export_csv_bytes, export_excel_bytes
 from app.services.sheets_loader import GoogleSheetsLoader, LoadedDataset
@@ -139,10 +148,67 @@ def api_export_csv(
     )
 
 
+def _require_admin(request: Request) -> str:
+    """Chặn các API chỉnh sửa/upload nếu chưa đăng nhập bằng tài khoản Quản trị viên (Admin)."""
+    username = get_current_admin(request, settings=_settings)
+    if not username:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ tài khoản Quản trị viên (Admin) mới được phép chỉnh sửa và cập nhật dữ liệu.",
+        )
+    return username
+
+
+@router.get("/auth/me", response_model=AuthStatusResponse)
+def api_auth_me(request: Request) -> AuthStatusResponse:
+    """Kiểm tra quyền hiện tại (admin hoặc viewer)."""
+    username = get_current_admin(request, settings=_settings)
+    if username:
+        return AuthStatusResponse(is_admin=True, role="admin", username=username)
+    return AuthStatusResponse(is_admin=False, role="viewer", username=None)
+
+
+@router.post("/auth/login", response_model=AuthStatusResponse)
+def api_auth_login(
+    body: AdminLoginRequest,
+    request: Request,
+    response: Response,
+) -> AuthStatusResponse:
+    """Đăng nhập quyền Quản trị viên (Admin) và thiết lập HttpOnly cookie ký số."""
+    if not verify_admin_credentials(_settings, body.username, body.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sai tên đăng nhập hoặc mật khẩu Quản trị viên.",
+        )
+    token = create_admin_session_token(_settings, body.username)
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=ADMIN_COOKIE_NAME,
+        value=token,
+        max_age=ADMIN_SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return AuthStatusResponse(is_admin=True, role="admin", username=body.username.strip())
+
+
+@router.post("/auth/logout", response_model=AuthStatusResponse)
+def api_auth_logout(response: Response) -> AuthStatusResponse:
+    """Đăng xuất quyền Quản trị viên, chuyển về chế độ Người xem."""
+    response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/")
+    return AuthStatusResponse(is_admin=False, role="viewer", username=None)
+
+
 @router.post("/upload", response_model=UploadBatchResponse)
 async def api_upload_contracts(
     file_int: Optional[UploadFile] = File(default=None, description="File dữ liệu Data INT (.xlsx/.xls/.csv)"),
     file_fpl: Optional[UploadFile] = File(default=None, description="File dữ liệu Data FPL (.xlsx/.xls/.csv)"),
+    _admin: str = Depends(_require_admin),
 ) -> UploadBatchResponse:
     """Upload Data INT (gid=1845055220) và/hoặc Data FPL (gid=754259086), lọc trùng giữ chi tiết mới nhất và đồng bộ."""
     uploads: List[tuple[ProductType, UploadFile]] = []
@@ -185,7 +251,10 @@ async def api_upload_contracts(
 
 
 @router.get("/upload/staged/{product}/download")
-def api_download_staged(product: ProductType) -> Response:
+def api_download_staged(
+    product: ProductType,
+    _admin: str = Depends(_require_admin),
+) -> Response:
     """Tải file CSV (UTF-8 BOM) đã gộp và lọc trùng của Data INT hoặc Data FPL."""
     content = get_staged_csv_bytes(product)
     if content is None:
@@ -203,7 +272,10 @@ def api_download_staged(product: ProductType) -> Response:
 
 
 @router.delete("/upload/staged/{product}", response_model=DashboardMeta)
-def api_clear_staged(product: ProductType) -> DashboardMeta:
+def api_clear_staged(
+    product: ProductType,
+    _admin: str = Depends(_require_admin),
+) -> DashboardMeta:
     """Xóa bản dữ liệu upload tạm local của Data INT hoặc Data FPL và tải lại từ Google Sheets."""
     clear_staged_contracts(product)
     dataset = get_dataset(force_refresh=True)

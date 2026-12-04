@@ -538,13 +538,19 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     assert row_sga1["Tiền hòa mạng"] == "400000"
     assert row_sga1["Loại dịch vụ_2"] == "Hộ gia đình"
 
-    # 2. Kiểm tra endpoint POST /api/upload + download + delete trong thư mục tạm (không chạm Google Sheet thật)
+    # 2. Kiểm tra phân quyền Admin & endpoint POST /api/upload + download + delete trong thư mục tạm
     from app.routers import api as api_router
     from app.services import sheets_uploader
     from app.main import app
 
     monkeypatch.setattr(sheets_uploader, "STAGED_DIR", tmp_path)
-    demo_settings = Settings(data_source_mode="demo", google_service_account_file=str(tmp_path / "missing.json"))
+    demo_settings = Settings(
+        data_source_mode="demo",
+        google_service_account_file=str(tmp_path / "missing.json"),
+        admin_username="admin",
+        admin_password="SecretTestPassword!",
+        session_secret="test-secret-key",
+    )
     monkeypatch.setattr(api_router, "_settings", demo_settings)
     monkeypatch.setattr(api_router, "_loader", GoogleSheetsLoader(demo_settings))
     api_router._cache.invalidate()
@@ -556,6 +562,27 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     ).encode("utf-8-sig")
 
     client = TestClient(app)
+
+    # Người xem (chưa đăng nhập Admin) -> bị chặn 403 khi gọi upload/download/delete
+    assert client.get("/api/auth/me").json() == {"is_admin": False, "role": "viewer", "username": None}
+    blocked = client.post(
+        "/api/upload",
+        files={"file_int": ("upload_int.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert blocked.status_code == 403
+    assert client.get("/api/upload/staged/INT/download").status_code == 403
+    assert client.delete("/api/upload/staged/INT").status_code == 403
+
+    # Đăng nhập sai mật khẩu -> 401
+    bad_login = client.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+    assert bad_login.status_code == 401
+
+    # Đăng nhập đúng tài khoản Admin -> 200 và được phép upload
+    ok_login = client.post("/api/auth/login", json={"username": "admin", "password": "SecretTestPassword!"})
+    assert ok_login.status_code == 200
+    assert ok_login.json() == {"is_admin": True, "role": "admin", "username": "admin"}
+    assert client.get("/api/auth/me").json()["is_admin"] is True
+
     resp = client.post(
         "/api/upload",
         files={
@@ -579,3 +606,9 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     clr = client.delete("/api/upload/staged/INT")
     assert clr.status_code == 200
     assert "INT" not in clr.json()["status"]["staged_products"]
+
+    # Đăng xuất -> quay về viewer và bị chặn lại 403
+    logout_res = client.post("/api/auth/logout")
+    assert logout_res.status_code == 200
+    assert logout_res.json()["is_admin"] is False
+    assert client.delete("/api/upload/staged/FPL").status_code == 403

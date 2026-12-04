@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     app_port: int = Field(default=8000)
     app_debug: bool = Field(default=False)
 
+    # Phân quyền Quản trị viên (Admin) cho chức năng Upload / Cập nhật dữ liệu
+    admin_username: str = Field(default="admin")
+    admin_password: str = Field(default="Admin@2026")
+    session_secret: str = Field(default="")
+
     @property
     def branch_sheet_list(self) -> List[str]:
         """Trả về danh sách mã sheet chi nhánh đã chuẩn hóa."""

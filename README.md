@@ -152,6 +152,7 @@ Dự án đã cấu hình sẵn [app/main.py](app/main.py), [vercel.json](vercel
 
 1. Truy cập **https://vercel.com/new** và chọn **Import** repository GitHub `Baocaosalemanhcm`.
 2. Giữ nguyên Framework Preset mặc định (**Other / FastAPI**), bấm **Deploy** — Dashboard sẽ tự động chạy ở chế độ `csv_public` kết nối dữ liệu thật từ Google Sheets.
-3. *(Tùy chọn — để tính năng Upload ghi trực tiếp lên Google Sheets trên Vercel)*: Vào **Project Settings → Environment Variables** và thêm:
-   - `DATA_SOURCE_MODE` = `service_account`
-   - `GOOGLE_SERVICE_ACCOUNT_JSON` = toàn bộ nội dung 1 dòng của file JSON Service Account (đã cấp quyền **Editor** trên Google Sheet).
+3. *(Phân quyền Admin & Upload dữ liệu trên Vercel)*: Vào **Project Settings → Environment Variables** để tùy chỉnh:
+   - `ADMIN_USERNAME` (mặc định `admin`) và `ADMIN_PASSWORD` (mặc định `Admin@2026` — nên đổi sang mật khẩu mạnh của bạn)
+   - `SESSION_SECRET` (chuỗi ngẫu nhiên bí mật để ký cookie phiên Admin)
+   - *(Tùy chọn để Upload ghi thẳng lên Google Sheets)*: `DATA_SOURCE_MODE=service_account` và `GOOGLE_SERVICE_ACCOUNT_JSON` (nội dung 1 dòng JSON của Service Account có quyền **Editor**).
