@@ -34,11 +34,9 @@ BOT Báo cáo Saleman/
 ├── tests/
 │   └── test_analytics.py        # Unit tests cho quy tắc nghiệp vụ
 ├── .env.example                 # Mẫu biến môi trường
-├── api/
-│   └── index.py                 # Entrypoint ASGI cho Vercel Serverless Function
 ├── requirements.txt             # Thư viện Python
 ├── run.bat                      # File chạy nhanh 1-click trên Windows (tự cài .venv & mở trình duyệt)
-├── vercel.json                  # Cấu hình định tuyến & triển khai trên Vercel
+├── vercel.json                  # Cấu hình chạy FastAPI (app/main.py) trên Vercel
 ├── .vercelignore                # Loại trừ file cục bộ khi deploy Vercel
 └── README.md
 ```
@@ -150,7 +148,7 @@ Sau đó mở trình duyệt truy cập: **http://127.0.0.1:8000**
 
 ## 6. Triển khai lên Vercel
 
-Dự án đã cấu hình sẵn [api/index.py](api/index.py), [vercel.json](vercel.json) và [.vercelignore](.vercelignore):
+Dự án đã cấu hình sẵn [app/main.py](app/main.py), [vercel.json](vercel.json) và [.vercelignore](.vercelignore):
 
 1. Truy cập **https://vercel.com/new** và chọn **Import** repository GitHub `Baocaosalemanhcm`.
 2. Giữ nguyên Framework Preset mặc định (**Other / FastAPI**), bấm **Deploy** — Dashboard sẽ tự động chạy ở chế độ `csv_public` kết nối dữ liệu thật từ Google Sheets.
