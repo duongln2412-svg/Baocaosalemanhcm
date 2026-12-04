@@ -618,3 +618,87 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     assert logout_res.status_code == 200
     assert logout_res.json()["is_admin"] is False
     assert client.delete("/api/upload/staged/FPL").status_code == 403
+
+
+def test_page_view_tracking_and_api(tmp_path, monkeypatch) -> None:
+    """Kiểm tra đếm 'Số lượt đang xem' (realtime) & 'Số lượt đã xem' (tổng lượt) và API/HTML."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    from app.routers import api as api_router
+    from app.services.page_views import PageViewTracker
+
+    stats_file = tmp_path / "page_views.json"
+    tracker = PageViewTracker(stats_file=stats_file, active_ttl_seconds=60)
+
+    # 1. Phiên 1 mở trang -> đang xem = 1, đã xem = 1
+    s1 = tracker.record_heartbeat("visitor-001", is_new_visit=True, now=1000.0)
+    assert s1["active_viewers"] == 1
+    assert s1["total_views"] == 1
+
+    # Heartbeat định kỳ của phiên 1 -> không tăng tổng lượt đã xem
+    s1_ping = tracker.record_heartbeat("visitor-001", is_new_visit=False, now=1025.0)
+    assert s1_ping["active_viewers"] == 1
+    assert s1_ping["total_views"] == 1
+
+    # Phiên 2 mở trang -> đang xem = 2, đã xem = 2
+    s2 = tracker.record_heartbeat("visitor-002", is_new_visit=True, now=1030.0)
+    assert s2["active_viewers"] == 2
+    assert s2["total_views"] == 2
+
+    # Phiên 1 tải lại trang (F5: cùng visitor_id, is_new_visit=True) -> đang xem vẫn 2, đã xem = 3
+    s1_reload = tracker.record_heartbeat("visitor-001", is_new_visit=True, now=1035.0)
+    assert s1_reload["active_viewers"] == 2
+    assert s1_reload["total_views"] == 3
+
+    # Phiên 2 đóng tab -> đang xem giảm còn 1, đã xem vẫn 3
+    s2_leave = tracker.record_leave("visitor-002", now=1040.0)
+    assert s2_leave["active_viewers"] == 1
+    assert s2_leave["total_views"] == 3
+
+    # Quá thời gian TTL (60s) không heartbeat -> tự động loại phiên hết hạn
+    s_expired = tracker.get_stats(now=1200.0)
+    assert s_expired["active_viewers"] == 0
+    assert s_expired["total_views"] == 3
+
+    # Khởi tạo lại tracker đọc cùng file -> giữ nguyên tổng lượt đã xem
+    reloaded_tracker = PageViewTracker(stats_file=stats_file, active_ttl_seconds=60)
+    assert reloaded_tracker.get_stats(now=1205.0)["total_views"] == 3
+
+    # 2. Kiểm tra qua API FastAPI và giao diện HTML
+    api_tracker = PageViewTracker(stats_file=tmp_path / "api_views.json", active_ttl_seconds=60)
+    monkeypatch.setattr(api_router, "_page_views", api_tracker)
+    monkeypatch.setattr("app.routers.pages.get_page_view_tracker", lambda _s=None: api_tracker)
+
+    client = TestClient(app)
+
+    r1 = client.post("/api/stats/heartbeat", json={"visitor_id": "tab-alpha-1", "is_new_visit": True})
+    assert r1.status_code == 200
+    assert r1.json()["active_viewers"] == 1
+    assert r1.json()["total_views"] == 1
+
+    r2 = client.post("/api/stats/heartbeat", json={"visitor_id": "tab-beta-2", "is_new_visit": True})
+    assert r2.status_code == 200
+    assert r2.json()["active_viewers"] == 2
+    assert r2.json()["total_views"] == 2
+
+    r_get = client.get("/api/stats/views")
+    assert r_get.status_code == 200
+    assert r_get.json()["active_viewers"] == 2
+    assert r_get.json()["total_views"] == 2
+
+    # Kiểm tra sendBeacon dạng text/plain khi đóng tab
+    r_leave = client.post(
+        "/api/stats/leave",
+        content='{"visitor_id": "tab-beta-2"}',
+        headers={"Content-Type": "text/plain"},
+    )
+    assert r_leave.status_code == 200
+    assert r_leave.json()["active_viewers"] == 1
+    assert r_leave.json()["total_views"] == 2
+
+    # Trang chủ hiển thị đầy đủ chú thích "Số lượt đang xem" và "Số lượt đã xem"
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "Số lượt đang xem" in home.text
+    assert "Số lượt đã xem" in home.text

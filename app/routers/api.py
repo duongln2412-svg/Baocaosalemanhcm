@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -14,9 +15,11 @@ from app.models.schemas import (
     AuthStatusResponse,
     DashboardMeta,
     DashboardPayload,
+    PageViewStatsResponse,
     ProductType,
     UploadBatchResponse,
     UploadItemResult,
+    ViewHeartbeatRequest,
 )
 from app.services.analytics import build_dashboard_payload, build_meta, build_status
 from app.services.auth import (
@@ -28,6 +31,7 @@ from app.services.auth import (
 )
 from app.services.cache import TTLCache
 from app.services.exporter import export_csv_bytes, export_excel_bytes
+from app.services.page_views import get_page_view_tracker
 from app.services.sheets_loader import GoogleSheetsLoader, LoadedDataset
 from app.services.sheets_uploader import (
     clear_staged_contracts,
@@ -40,6 +44,7 @@ router = APIRouter(prefix="/api", tags=["Báo cáo Kinh doanh API"])
 _settings = get_settings()
 _loader = GoogleSheetsLoader(_settings)
 _cache: TTLCache[LoadedDataset] = TTLCache(ttl_seconds=_settings.cache_ttl_seconds)
+_page_views = get_page_view_tracker(_settings)
 
 
 def get_dataset(force_refresh: bool = False) -> LoadedDataset:
@@ -282,3 +287,36 @@ def api_clear_staged(
     clear_staged_contracts(product)
     dataset = get_dataset(force_refresh=True)
     return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)
+
+
+@router.get("/stats/views", response_model=PageViewStatsResponse)
+def api_get_page_views() -> PageViewStatsResponse:
+    """Lấy số lượt đang xem và tổng số lượt đã xem trang hiện tại."""
+    stats = _page_views.get_stats()
+    return PageViewStatsResponse(**stats)
+
+
+@router.post("/stats/heartbeat", response_model=PageViewStatsResponse)
+def api_heartbeat_page_views(body: ViewHeartbeatRequest) -> PageViewStatsResponse:
+    """Ghi nhận phiên đang xem trang (heartbeat) và tăng tổng lượt xem nếu mở trang mới."""
+    stats = _page_views.record_heartbeat(
+        visitor_id=body.visitor_id,
+        is_new_visit=body.is_new_visit,
+    )
+    return PageViewStatsResponse(**stats)
+
+
+@router.post("/stats/leave", response_model=PageViewStatsResponse)
+async def api_leave_page_views(request: Request) -> PageViewStatsResponse:
+    """Gỡ phiên khỏi danh sách đang xem khi đóng tab/rời trang (hỗ trợ navigator.sendBeacon)."""
+    visitor_id = ""
+    try:
+        raw_body = await request.body()
+        if raw_body:
+            parsed = json.loads(raw_body.decode("utf-8"))
+            if isinstance(parsed, dict):
+                visitor_id = str(parsed.get("visitor_id") or "").strip()
+    except Exception:
+        visitor_id = ""
+    stats = _page_views.record_leave(visitor_id=visitor_id)
+    return PageViewStatsResponse(**stats)

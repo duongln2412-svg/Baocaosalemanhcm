@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     admin_password: str = Field(default="Admin@2026")
     session_secret: str = Field(default="")
 
+    # Tùy chọn lưu bộ đếm lượt xem tập trung qua Upstash Redis / Vercel KV REST API
+    upstash_redis_rest_url: str = Field(default="")
+    upstash_redis_rest_token: str = Field(default="")
+
     @property
     def branch_sheet_list(self) -> List[str]:
         """Trả về danh sách mã sheet chi nhánh đã chuẩn hóa."""

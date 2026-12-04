@@ -73,6 +73,21 @@ class AuthStatusResponse(BaseModel):
     username: Optional[str] = None
 
 
+class ViewHeartbeatRequest(BaseModel):
+    """Tín hiệu giữ phiên đang xem trang (heartbeat) từ trình duyệt."""
+
+    visitor_id: str = Field(..., min_length=4, max_length=128)
+    is_new_visit: bool = False
+
+
+class PageViewStatsResponse(BaseModel):
+    """Thống kê số lượt đang xem và tổng số lượt đã xem trang."""
+
+    active_viewers: int = Field(default=1, ge=0)
+    total_views: int = Field(default=0, ge=0)
+    storage: str = Field(default="local")
+
+
 class KPISummary(BaseModel):
     """7 thẻ KPI tổng hợp hiển thị ở đầu trang."""
 
