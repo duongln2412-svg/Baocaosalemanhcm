@@ -382,7 +382,7 @@ def _sync_rows_via_apps_script(
     settings: Settings,
     target_gid: str,
     out_values: List[List[str]],
-    chunk_size: int = 1500,
+    chunk_size: int = 4000,
 ) -> Dict[str, Any]:
     """Đồng bộ toàn bộ bảng lên Google Sheets thông qua Google Apps Script Web App (chia lô)."""
     url = (settings.google_apps_script_url or "").strip()

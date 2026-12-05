@@ -547,6 +547,9 @@ def test_upload_deduplicate_keep_latest_and_api(tmp_path: Path, monkeypatch) -> 
     demo_settings = Settings(
         data_source_mode="demo",
         google_service_account_file=str(tmp_path / "missing.json"),
+        google_service_account_json="",
+        google_apps_script_url="",
+        google_apps_script_secret="",
         admin_username="admin",
         admin_password="SecretTestPassword!",
         session_secret="test-secret-key",
