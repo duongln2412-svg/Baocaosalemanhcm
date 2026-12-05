@@ -278,8 +278,13 @@ def parse_vnd_amount(value: Any) -> float:
 def parse_vn_date_series(series: pd.Series) -> pd.Series:
     """Parse cột ngày hỗ trợ cả dd/mm/yyyy (VN) và m/d/yyyy (Google Sheets locale US).
 
-    Tự động chọn định dạng có ít giá trị lỗi nhất; nếu cả 2 hợp lệ 100%,
-    chọn định dạng có khoảng thời gian liên tục gọn nhất (tránh hiểu nhầm 12/1 -> tháng 1).
+    Quy tắc nhận diện chính xác:
+    1. Kiểm tra bằng chứng rõ ràng từ 2 phần tử đầu của chuỗi ngày (p1/p2/yyyy):
+       - Nếu có dòng p2 > 12 (VD: 11/30/2026, 6/29/2020) nhiều hơn p1 > 12 -> chắc chắn là M/D/YYYY.
+       - Nếu có dòng p1 > 12 (VD: 30/11/2026) nhiều hơn p2 > 12 -> chắc chắn là DD/MM/YYYY.
+    2. Nếu toàn bộ ngày đều có p1 <= 12 và p2 <= 12 (mơ hồ, VD: chỉ có 12/1..12/4):
+       ưu tiên định dạng có ít tháng phân tán hơn và khoảng tứ phân vị (p95 - p05) gọn hơn
+       để không bị 1 dòng dữ liệu năm cũ làm lệch span.
     """
     if series.empty:
         return pd.to_datetime(series, errors="coerce")
@@ -294,8 +299,20 @@ def parse_vn_date_series(series: pd.Series) -> pd.Series:
     if non_empty.str.match(r"^\d{4}-\d{1,2}-\d{1,2}").all():
         return pd.to_datetime(cleaned, errors="coerce")
 
+    # Bước 1: Kiểm tra bằng chứng trực tiếp từ p1/p2/yyyy (không để format="mixed" âm thầm đảo định dạng)
+    extracted = non_empty.str.extract(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})")
+    p1 = pd.to_numeric(extracted[0], errors="coerce")
+    p2 = pd.to_numeric(extracted[1], errors="coerce")
+    dmy_evidence = int(((p1 > 12) & (p2 <= 12)).sum())
+    mdy_evidence = int(((p2 > 12) & (p1 <= 12)).sum())
+
     parsed_dmy = pd.to_datetime(cleaned, dayfirst=True, errors="coerce", format="mixed")
     parsed_mdy = pd.to_datetime(cleaned, dayfirst=False, errors="coerce", format="mixed")
+
+    if mdy_evidence > dmy_evidence:
+        return parsed_mdy
+    if dmy_evidence > mdy_evidence:
+        return parsed_dmy
 
     valid_dmy = int(parsed_dmy.notna().sum())
     valid_mdy = int(parsed_mdy.notna().sum())
@@ -306,8 +323,19 @@ def parse_vn_date_series(series: pd.Series) -> pd.Series:
         return parsed_dmy
 
     if valid_dmy > 0:
-        span_dmy = (parsed_dmy.max() - parsed_dmy.min()).days
-        span_mdy = (parsed_mdy.max() - parsed_mdy.min()).days
+        dmy_valid = parsed_dmy.dropna()
+        mdy_valid = parsed_mdy.dropna()
+        # Ưu tiên định dạng có ít cặp (năm, tháng) bị tách lẻ hơn
+        dmy_ym = int((dmy_valid.dt.year * 100 + dmy_valid.dt.month).nunique())
+        mdy_ym = int((mdy_valid.dt.year * 100 + mdy_valid.dt.month).nunique())
+        if mdy_ym < dmy_ym:
+            return parsed_mdy
+        if dmy_ym < mdy_ym:
+            return parsed_dmy
+
+        # So sánh khoảng phân vị 95%-5% (kháng nhiễu từ 1-2 dòng ngoại lai năm cũ)
+        span_dmy = (dmy_valid.quantile(0.95) - dmy_valid.quantile(0.05)).days
+        span_mdy = (mdy_valid.quantile(0.95) - mdy_valid.quantile(0.05)).days
         if span_mdy < span_dmy:
             return parsed_mdy
 

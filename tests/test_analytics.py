@@ -790,3 +790,26 @@ def test_apps_script_webhook_sync_and_staged_push(tmp_path, monkeypatch) -> None
     assert body["results"][0]["target_gid"] == "1845055220"
     assert body["results"][0]["storage"] == "google_sheets_apps_script"
     assert not staged_file.exists()
+
+
+def test_parse_vn_date_series_mdy_with_old_year_outlier() -> None:
+    """Đảm bảo cột ngày M/D/YYYY có dòng năm cũ (6/29/2020) và 11/30/2026 không bị hiểu nhầm 12/1..12/4 thành tháng 1..4."""
+    from app.services.sheets_loader import parse_vn_date_series
+
+    s_mdy = pd.Series(
+        ["12/1/2026", "12/2/2026", "12/3/2026", "12/4/2026", "11/30/2026", "6/29/2020"]
+    )
+    parsed_mdy = parse_vn_date_series(s_mdy).dt.strftime("%Y-%m-%d").tolist()
+    assert parsed_mdy == [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-11-30",
+        "2020-06-29",
+    ]
+
+    # Dữ liệu DD/MM/YYYY chuẩn VN vẫn parse đúng
+    s_dmy = pd.Series(["01/12/2026", "02/12/2026", "30/11/2026", "29/06/2020"])
+    parsed_dmy = parse_vn_date_series(s_dmy).dt.strftime("%Y-%m-%d").tolist()
+    assert parsed_dmy == ["2026-12-01", "2026-12-02", "2026-11-30", "2020-06-29"]
