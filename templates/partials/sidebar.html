@@ -165,19 +165,6 @@
           <span>Cập nhật lúc:</span>
           <span class="font-medium text-white" x-text="formatDateTime(status.last_loaded_at)"></span>
         </div>
-        <div class="mt-2 border-t border-white/10 pt-2 space-y-1">
-          <div class="flex items-center justify-between">
-            <span class="inline-flex items-center gap-1.5">
-              <span class="h-1.5 w-1.5 rounded-full bg-positive-400"></span>
-              <span>Số lượt đang xem:</span>
-            </span>
-            <span class="font-semibold text-positive-200" x-text="fmtNum(viewStats.active_viewers)">{{ initial_active_viewers | default(1) }}</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span>Số lượt đã xem:</span>
-            <span class="font-semibold text-white" x-text="fmtNum(viewStats.total_views)">{{ initial_total_views | default(1) }}</span>
-          </div>
-        </div>
       </div>
     </div>
   </div>

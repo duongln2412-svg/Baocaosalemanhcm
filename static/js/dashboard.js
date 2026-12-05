@@ -3,10 +3,8 @@
  * Pagination, Spotlight Hover, KPI Count-Up Animation & Chart.js
  */
 
-// Giữ instance Chart.js và bộ đếm heartbeat ngoài reactive Proxy của Alpine
+// Giữ instance Chart.js ngoài reactive Proxy của Alpine để tránh lỗi xung đột Proxy
 const _chartInstances = {};
-let _viewHeartbeatTimer = null;
-let _viewTrackingBound = false;
 
 function businessDashboard(initialAuth = {}) {
   return {
@@ -15,11 +13,6 @@ function businessDashboard(initialAuth = {}) {
       is_admin: Boolean(initialAuth.is_admin),
       role: initialAuth.is_admin ? 'admin' : 'viewer',
       username: initialAuth.username || null,
-    },
-    // Thống kê số lượt đang xem & tổng số lượt đã xem trang
-    viewStats: {
-      active_viewers: Number(initialAuth.active_viewers) || 1,
-      total_views: Number(initialAuth.total_views) || 1,
     },
     loginModalOpen: false,
     loginLoading: false,
@@ -128,82 +121,9 @@ function businessDashboard(initialAuth = {}) {
     // KHỞI TẠO & GỌI API
     // =========================================================================
     async init() {
-      this.initPageViewTracking();
       await Promise.all([this.loadAuthStatus(), this.loadMeta()]);
       await this.fetchDashboard();
       this.initialized = true;
-    },
-
-    getOrCreateVisitorId() {
-      const storageKey = 'baocaosaleman_visitor_id';
-      try {
-        let vid = sessionStorage.getItem(storageKey);
-        if (!vid || vid.length < 8) {
-          vid =
-            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-              ? crypto.randomUUID()
-              : 'v_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
-          sessionStorage.setItem(storageKey, vid);
-        }
-        return vid;
-      } catch (_) {
-        return 'v_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
-      }
-    },
-
-    async sendPageViewHeartbeat(visitorId, isNewVisit = false) {
-      try {
-        const res = await fetch('/api/stats/heartbeat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            visitor_id: visitorId,
-            is_new_visit: Boolean(isNewVisit),
-          }),
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        this.viewStats = {
-          active_viewers: Math.max(1, Number(data.active_viewers) || 1),
-          total_views: Math.max(1, Number(data.total_views) || 1),
-        };
-      } catch (_) {
-        // Không làm ảnh hưởng trải nghiệm báo cáo nếu heartbeat tạm lỗi mạng
-      }
-    },
-
-    initPageViewTracking() {
-      const visitorId = this.getOrCreateVisitorId();
-      this.sendPageViewHeartbeat(visitorId, true);
-
-      if (_viewHeartbeatTimer) {
-        clearInterval(_viewHeartbeatTimer);
-      }
-      _viewHeartbeatTimer = setInterval(() => {
-        this.sendPageViewHeartbeat(visitorId, false);
-      }, 25000);
-
-      if (!_viewTrackingBound) {
-        _viewTrackingBound = true;
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            this.sendPageViewHeartbeat(visitorId, false);
-          }
-        });
-        window.addEventListener('pagehide', () => {
-          try {
-            const payload = JSON.stringify({ visitor_id: visitorId });
-            if (navigator.sendBeacon) {
-              navigator.sendBeacon(
-                '/api/stats/leave',
-                new Blob([payload], { type: 'application/json' })
-              );
-            }
-          } catch (_) {
-            // Bỏ qua khi trình duyệt đóng
-          }
-        });
-      }
     },
 
     async loadAuthStatus() {

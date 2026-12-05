@@ -668,7 +668,6 @@ def test_page_view_tracking_and_api(tmp_path, monkeypatch) -> None:
     # 2. Kiểm tra qua API FastAPI và giao diện HTML
     api_tracker = PageViewTracker(stats_file=tmp_path / "api_views.json", active_ttl_seconds=60)
     monkeypatch.setattr(api_router, "_page_views", api_tracker)
-    monkeypatch.setattr("app.routers.pages.get_page_view_tracker", lambda _s=None: api_tracker)
 
     client = TestClient(app)
 
@@ -697,11 +696,11 @@ def test_page_view_tracking_and_api(tmp_path, monkeypatch) -> None:
     assert r_leave.json()["active_viewers"] == 1
     assert r_leave.json()["total_views"] == 2
 
-    # Trang chủ hiển thị đầy đủ chú thích "Số lượt đang xem" và "Số lượt đã xem"
+    # Trang chủ đã bỏ hiển thị "Số lượt đang xem" và "Số lượt đã xem"
     home = client.get("/")
     assert home.status_code == 200
-    assert "Số lượt đang xem" in home.text
-    assert "Số lượt đã xem" in home.text
+    assert "Số lượt đang xem" not in home.text
+    assert "Số lượt đã xem" not in home.text
 
 
 def test_apps_script_webhook_sync_and_staged_push(tmp_path, monkeypatch) -> None:
