@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     data_source_mode: str = Field(default="csv_public")
     fallback_to_demo_on_error: bool = Field(default=False)
 
-    google_spreadsheet_id: str = Field(default="1qK31VCybXnwsKCAx_YCMKiqq1oUb8Bj_")
+    google_spreadsheet_id: str = Field(default="1Npm4p59poXrB94NvLf3p4LuOOd6Tdr4dazDhJ8zSeFw")
     google_service_account_file: str = Field(default="./credentials/service_account.json")
     google_service_account_json: str = Field(default="")
     google_apps_script_url: str = Field(default="")
