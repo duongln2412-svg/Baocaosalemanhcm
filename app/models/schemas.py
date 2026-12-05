@@ -89,7 +89,7 @@ class PageViewStatsResponse(BaseModel):
 
 
 class KPISummary(BaseModel):
-    """7 thẻ KPI tổng hợp hiển thị ở đầu trang."""
+    """8 thẻ KPI tổng hợp hiển thị ở đầu trang (kèm so sánh cùng kỳ tháng trước)."""
 
     total_pttb: int = 0
     total_plan: int = 0
@@ -101,6 +101,9 @@ class KPISummary(BaseModel):
     hcm_ratio: float = 0.0
     province_total: int = 0
     total_revenue: float = 0.0
+    prev_total_pttb: int = 0
+    pttb_mom_diff: int = 0
+    pttb_mom_pct: Optional[float] = None
 
 
 class ProvinceCount(BaseModel):
@@ -128,6 +131,8 @@ class DashboardPayload(BaseModel):
     product: ProductType
     date_from: str
     date_to: str
+    prev_date_from: str = ""
+    prev_date_to: str = ""
     selected_branches: List[str]
     date_columns: List[str]
     prepaid_columns: List[int]

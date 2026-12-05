@@ -813,3 +813,166 @@ def test_parse_vn_date_series_mdy_with_old_year_outlier() -> None:
     s_dmy = pd.Series(["01/12/2026", "02/12/2026", "30/11/2026", "29/06/2020"])
     parsed_dmy = parse_vn_date_series(s_dmy).dt.strftime("%Y-%m-%d").tolist()
     assert parsed_dmy == ["2026-12-01", "2026-12-02", "2026-11-30", "2020-06-29"]
+
+
+def test_mom_same_period_previous_month_comparisons() -> None:
+    """Kiểm tra toàn bộ chỉ số So sánh cùng kỳ tháng trước cho KPI, 4 bảng PKD và 4 bảng Saleman."""
+    from app.services.analytics import _shift_prev_month
+
+    # Kiểm tra dịch ngày cùng kỳ an toàn cho ngày cuối tháng và đầu năm
+    assert _shift_prev_month(date(2026, 12, 4)) == date(2026, 11, 4)
+    assert _shift_prev_month(date(2026, 3, 31)) == date(2026, 2, 28)
+    assert _shift_prev_month(date(2026, 1, 15)) == date(2025, 12, 15)
+
+    plan_df = normalize_plan_summary(
+        pd.DataFrame(
+            [
+                {"Chi nhánh": "SG01", "Phòng Kinh Doanh": "SG01B1", "Kế hoạch INT": 20, "Kế hoạch FPL": 10},
+                {"Chi nhánh": "SG02", "Phòng Kinh Doanh": "SG02B1", "Kế hoạch INT": 10, "Kế hoạch FPL": 5},
+            ]
+        )
+    )
+    saleman_df = normalize_saleman_plan(
+        pd.DataFrame(
+            [
+                {"Chi nhánh": "SG01", "Phòng KD": "SG01B1", "Tên IBB (theo inside)": "Nguyen Van A", "Acc": "a_nv", "Kế hoạch INT": 10, "Kế hoạch FPL": 5},
+                {"Chi nhánh": "SG02", "Phòng KD": "SG02B1", "Tên IBB (theo inside)": "Tran Thi B", "Acc": "b_tt", "Kế hoạch INT": 10, "Kế hoạch FPL": 5},
+            ]
+        )
+    )
+
+    # Kỳ hiện tại: 01/12/2026 - 04/12/2026 (3 HĐ: 2 cho SG01B1/A, 1 cho SG02B1/B)
+    # Cùng kỳ tháng trước: 01/11/2026 - 04/11/2026 (2 HĐ: 2 cho SG01B1/A, 0 cho SG02B1/B)
+    # Dòng ngoài cùng kỳ: 10/11/2026 (KHÔNG được tính vào cùng kỳ 01/11-04/11)
+    contracts = normalize_contracts_df(
+        pd.DataFrame(
+            [
+                # --- KỲ HIỆN TẠI (01/12 - 04/12) ---
+                # SG01B1 / A: 1 HCM trả trước 6T (doanh thu 300k + 1200k = 1.500k)
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "DEC_01", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "12/2/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "a_nv", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "6", "Số tiền trả trước": "1200000",
+                },
+                # SG01B1 / A: 1 Tỉnh trả sau 1T (doanh thu 300k)
+                {
+                    "CN Quản lý": "BDG", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Sky", "Hợp đồng": "DEC_02", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/3/2026", "Ngày Online": "12/3/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "a_nv", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "", "Số tiền trả trước": "0",
+                },
+                # SG02B1 / B: 1 Tỉnh trả sau 1T (doanh thu 300k)
+                {
+                    "CN Quản lý": "LAN", "CN Bán": "HCM_02", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "DEC_03", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/4/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "b_tt", "Mã Nhân viên": "2",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "1", "Số tiền trả trước": "0",
+                },
+                # --- CÙNG KỲ THÁNG TRƯỚC (01/11 - 04/11) ---
+                # SG01B1 / A: 2 HĐ đều HCM, đều trả sau 1T (doanh thu 300k + 300k = 600k)
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "NOV_01", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "11/1/2026", "Ngày Online": "11/2/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "a_nv", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "", "Số tiền trả trước": "0",
+                },
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "NOV_02", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "11/4/2026", "Ngày Online": "11/4/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "a_nv", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "1", "Số tiền trả trước": "0",
+                },
+                # --- NGOÀI CÙNG KỲ (10/11) -> PHẢI BỊ LOẠI ---
+                {
+                    "CN Quản lý": "BDG", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "NOV_OUT", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "11/10/2026", "Ngày Online": "11/10/2026", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "a_nv", "Mã Nhân viên": "1",
+                    "Tiền hòa mạng": "300000", "Số tháng trả trước": "6", "Số tiền trả trước": "1200000",
+                },
+            ]
+        ),
+        "INT",
+        [],
+    )
+
+    ds = LoadedDataset(
+        plan_summary=plan_df,
+        saleman_plan=saleman_df,
+        sales_int=contracts,
+        sales_fpl=contracts.iloc[0:0],
+        province_map={"BDG": "Bình Dương", "LAN": "Long An"},
+        mode="test",
+    )
+
+    payload = build_dashboard_payload(
+        ds,
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 4),
+    )
+
+    # 1. Khoảng ngày cùng kỳ & KPI tổng hợp
+    assert payload.prev_date_from == "2026-11-01"
+    assert payload.prev_date_to == "2026-11-04"
+    assert payload.kpi.total_pttb == 3
+    assert payload.kpi.prev_total_pttb == 2
+    assert payload.kpi.pttb_mom_diff == 1
+    assert payload.kpi.pttb_mom_pct == 50.0  # (3 - 2) / 2 * 100
+
+    # 2. Tab 1 PKD — Table 1..4 (detail SG01B1, subtotal SG01, grand total)
+    pkd1_sg1 = next(r for r in payload.pkd_tables["table1"]["rows"] if r["pkd_code"] == "SG01B1")
+    assert pkd1_sg1["total_pttb"] == 2
+    assert pkd1_sg1["prev_total_pttb"] == 2
+    assert pkd1_sg1["pttb_mom_pct"] == 0.0
+    assert payload.pkd_tables["table1"]["totals"]["prev_total_pttb"] == 2
+    assert payload.pkd_tables["table1"]["totals"]["pttb_mom_pct"] == 50.0
+
+    # Table 2 (% Tỉnh cùng kỳ): SG01B1 kỳ này 50.0%, cùng kỳ 0.0% -> chênh +50.0%
+    pkd2_sg1 = next(r for r in payload.pkd_tables["table2"]["rows"] if r["pkd_code"] == "SG01B1")
+    assert pkd2_sg1["province_pct"] == 50.0
+    assert pkd2_sg1["prev_province_pct"] == 0.0
+    assert pkd2_sg1["province_pct_mom_diff"] == 50.0
+    assert payload.pkd_tables["table2"]["totals"]["prev_province_pct"] == 0.0
+    assert payload.pkd_tables["table2"]["totals"]["province_pct_mom_diff"] == 66.7  # 66.7% - 0.0%
+
+    # Table 3 (% Trả sau cùng kỳ): SG01B1 kỳ này 50.0%, cùng kỳ 100.0% -> chênh -50.0%
+    pkd3_sg1 = next(r for r in payload.pkd_tables["table3"]["rows"] if r["pkd_code"] == "SG01B1")
+    assert pkd3_sg1["postpaid_pct"] == 50.0
+    assert pkd3_sg1["prev_postpaid_pct"] == 100.0
+    assert pkd3_sg1["postpaid_pct_mom_diff"] == -50.0
+    assert payload.pkd_tables["table3"]["totals"]["prev_postpaid_pct"] == 100.0
+    assert payload.pkd_tables["table3"]["totals"]["postpaid_pct_mom_diff"] == -33.3  # 66.7% - 100.0%
+
+    # Table 4 (Tổng doanh thu cùng kỳ): SG01B1 kỳ này 1.800k, cùng kỳ 600k -> +200.0%
+    pkd4_sg1 = next(r for r in payload.pkd_tables["table4"]["rows"] if r["pkd_code"] == "SG01B1")
+    assert pkd4_sg1["total_revenue"] == 1800000
+    assert pkd4_sg1["prev_total_revenue"] == 600000
+    assert pkd4_sg1["revenue_mom_pct"] == 200.0
+    assert payload.pkd_tables["table4"]["totals"]["prev_total_revenue"] == 600000
+    assert payload.pkd_tables["table4"]["totals"]["revenue_mom_pct"] == 250.0  # (2.1M - 600k)/600k
+
+    # 3. Tab 2 Saleman — Table 1..4
+    sm1_a = next(r for r in payload.saleman_tables["table1"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+    sm1_b = next(r for r in payload.saleman_tables["table1"]["rows"] if r["saleman_name"] == "Tran Thi B")
+    assert sm1_a["prev_total_pttb"] == 2 and sm1_a["pttb_mom_pct"] == 0.0
+    assert sm1_b["prev_total_pttb"] == 0 and sm1_b["pttb_mom_pct"] is None and sm1_b["pttb_mom_diff"] == 1
+
+    sm2_a = next(r for r in payload.saleman_tables["table2"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+    assert sm2_a["prev_province_pct"] == 0.0 and sm2_a["province_pct_mom_diff"] == 50.0
+
+    sm3_a = next(r for r in payload.saleman_tables["table3"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+    assert sm3_a["prev_postpaid_pct"] == 100.0 and sm3_a["postpaid_pct_mom_diff"] == -50.0
+
+    sm4_a = next(r for r in payload.saleman_tables["table4"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+    assert sm4_a["prev_total_revenue"] == 600000 and sm4_a["revenue_mom_pct"] == 200.0
+
+    # 4. Xuất Excel chứa đầy đủ các cột cùng kỳ mới
+    xlsx_data = export_excel_bytes(payload, table_key="all")
+    assert len(xlsx_data) > 2000

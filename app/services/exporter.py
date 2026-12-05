@@ -54,6 +54,10 @@ def _build_pkd_export_rows(
     return rows
 
 
+def _fmt_optional_pct(val: Any) -> Any:
+    return "—" if val is None else val
+
+
 def build_table_matrix(
     payload: DashboardPayload,
     table_key: str,
@@ -71,6 +75,8 @@ def build_table_matrix(
             "Phòng KD",
             "Kế hoạch",
             "Tổng PTTB lũy kế",
+            "Cùng kỳ tháng trước",
+            "So sánh cùng kỳ (%)",
             "Tỉ lệ hoàn thành (%)",
             "HĐ đã online",
             "HĐ bình thường",
@@ -84,6 +90,8 @@ def build_table_matrix(
                 "" if is_sub else r["pkd_code"],
                 r["plan"],
                 r["total_pttb"],
+                r.get("prev_total_pttb", 0),
+                _fmt_optional_pct(r.get("pttb_mom_pct")),
                 r["completion_rate"],
                 r["online_count"],
                 r["normal_count"],
@@ -103,6 +111,8 @@ def build_table_matrix(
             "Tỉ lệ HCM (%)",
             "PTTB bán Tỉnh",
             "Tỉ lệ Tỉnh (%)",
+            "% Tỉnh cùng kỳ (%)",
+            "Chênh lệch % Tỉnh (%)",
             "TOP tỉnh bán nhiều nhất",
             "Chi tiết tất cả tỉnh",
         ]
@@ -116,6 +126,8 @@ def build_table_matrix(
                 r["hcm_pct"],
                 r["province_count"],
                 r["province_pct"],
+                _fmt_optional_pct(r.get("prev_province_pct")),
+                _fmt_optional_pct(r.get("province_pct_mom_diff")),
                 _fmt_top_province(r["top_province"]),
                 _fmt_all_provinces(r["all_provinces"]),
             ],
@@ -131,7 +143,13 @@ def build_table_matrix(
         headers = (
             ["Chi nhánh", "Phòng KD", "Tổng PTTB"]
             + month_headers
-            + ["Tổng Trả trước", "Tỉ lệ Trả trước (%)", "Tỉ lệ Trả sau (%)"]
+            + [
+                "Tổng Trả trước",
+                "Tỉ lệ Trả trước (%)",
+                "Tỉ lệ Trả sau (%)",
+                "% Trả sau cùng kỳ (%)",
+                "Chênh lệch % Trả sau (%)",
+            ]
         )
         rows = _build_pkd_export_rows(
             t,
@@ -141,7 +159,13 @@ def build_table_matrix(
                 r["total_pttb"],
             ]
             + [r["months"].get(str(m), 0) for m in prepaid_cols]
-            + [r["prepaid_count"], r["prepaid_pct"], r["postpaid_pct"]],
+            + [
+                r["prepaid_count"],
+                r["prepaid_pct"],
+                r["postpaid_pct"],
+                _fmt_optional_pct(r.get("prev_postpaid_pct")),
+                _fmt_optional_pct(r.get("postpaid_pct_mom_diff")),
+            ],
         )
         return "PKD_3_TraTruoc", headers, rows
 
@@ -155,6 +179,8 @@ def build_table_matrix(
             "Số tiền trả trước (VNĐ)",
             "Tổng doanh thu (VNĐ)",
             "Doanh thu BQ/HĐ (VNĐ)",
+            "Tổng doanh thu cùng kỳ (VNĐ)",
+            "So sánh DT cùng kỳ (%)",
         ]
         rows = _build_pkd_export_rows(
             t,
@@ -166,6 +192,8 @@ def build_table_matrix(
                 r["prepaid_amount"],
                 r["total_revenue"],
                 r["avg_revenue"],
+                r.get("prev_total_revenue", 0),
+                _fmt_optional_pct(r.get("revenue_mom_pct")),
             ],
         )
         return "PKD_4_DoanhThu", headers, rows
@@ -179,6 +207,8 @@ def build_table_matrix(
             "Thâm niên",
             f"Kế hoạch {product}",
             f"Thực hiện {product} lũy kế",
+            "Cùng kỳ tháng trước",
+            "So sánh cùng kỳ (%)",
             "Tỉ lệ hoàn thành (%)",
             "HĐ đã online",
             "HĐ bình thường",
@@ -192,6 +222,8 @@ def build_table_matrix(
                 r["seniority"],
                 r["plan"],
                 r["total_pttb"],
+                r.get("prev_total_pttb", 0),
+                _fmt_optional_pct(r.get("pttb_mom_pct")),
                 r["completion_rate"],
                 r["online_count"],
                 r["normal_count"],
@@ -209,6 +241,8 @@ def build_table_matrix(
                 tot["seniority"],
                 tot["plan"],
                 tot["total_pttb"],
+                tot.get("prev_total_pttb", 0),
+                _fmt_optional_pct(tot.get("pttb_mom_pct")),
                 tot["completion_rate"],
                 tot["online_count"],
                 tot["normal_count"],
@@ -229,6 +263,8 @@ def build_table_matrix(
             "Tỉ lệ HCM (%)",
             "HĐ bán Tỉnh",
             "Tỉ lệ Tỉnh (%)",
+            "% Tỉnh cùng kỳ (%)",
+            "Chênh lệch % Tỉnh (%)",
             "Tỉnh bán nhiều nhất",
             "Chi tiết tất cả tỉnh",
         ]
@@ -242,6 +278,8 @@ def build_table_matrix(
                 r["hcm_pct"],
                 r["province_count"],
                 r["province_pct"],
+                _fmt_optional_pct(r.get("prev_province_pct")),
+                _fmt_optional_pct(r.get("province_pct_mom_diff")),
                 _fmt_top_province(r["top_province"]),
                 _fmt_all_provinces(r["all_provinces"]),
             ]
@@ -258,6 +296,8 @@ def build_table_matrix(
                 tot["hcm_pct"],
                 tot["province_count"],
                 tot["province_pct"],
+                _fmt_optional_pct(tot.get("prev_province_pct")),
+                _fmt_optional_pct(tot.get("province_pct_mom_diff")),
                 _fmt_top_province(tot["top_province"]),
                 _fmt_all_provinces(tot["all_provinces"]),
             ]
@@ -273,19 +313,37 @@ def build_table_matrix(
         headers = (
             ["Chi nhánh", "Phòng KD", "Tên Saleman (IBB)", "Tổng PTTB"]
             + month_headers
-            + ["Tổng Trả trước", "Tỉ lệ Trả trước (%)", "Tỉ lệ Trả sau (%)"]
+            + [
+                "Tổng Trả trước",
+                "Tỉ lệ Trả trước (%)",
+                "Tỉ lệ Trả sau (%)",
+                "% Trả sau cùng kỳ (%)",
+                "Chênh lệch % Trả sau (%)",
+            ]
         )
         rows = [
             [r["branch_code"], r["pkd_code"], r["saleman_name"], r["total_pttb"]]
             + [r["months"].get(str(m), 0) for m in prepaid_cols]
-            + [r["prepaid_count"], r["prepaid_pct"], r["postpaid_pct"]]
+            + [
+                r["prepaid_count"],
+                r["prepaid_pct"],
+                r["postpaid_pct"],
+                _fmt_optional_pct(r.get("prev_postpaid_pct")),
+                _fmt_optional_pct(r.get("postpaid_pct_mom_diff")),
+            ]
             for r in t["rows"]
         ]
         tot = t["totals"]
         rows.append(
             [tot["branch_code"], tot["pkd_code"], tot["saleman_name"], tot["total_pttb"]]
             + [tot["months"].get(str(m), 0) for m in prepaid_cols]
-            + [tot["prepaid_count"], tot["prepaid_pct"], tot["postpaid_pct"]]
+            + [
+                tot["prepaid_count"],
+                tot["prepaid_pct"],
+                tot["postpaid_pct"],
+                _fmt_optional_pct(tot.get("prev_postpaid_pct")),
+                _fmt_optional_pct(tot.get("postpaid_pct_mom_diff")),
+            ]
         )
         return "SM_3_TraTruoc", headers, rows
 
@@ -300,6 +358,8 @@ def build_table_matrix(
             "Số tiền trả trước (VNĐ)",
             "Tổng doanh thu (VNĐ)",
             "Doanh thu BQ/HĐ (VNĐ)",
+            "Tổng doanh thu cùng kỳ (VNĐ)",
+            "So sánh DT cùng kỳ (%)",
         ]
         rows = [
             [
@@ -311,6 +371,8 @@ def build_table_matrix(
                 r["prepaid_amount"],
                 r["total_revenue"],
                 r["avg_revenue"],
+                r.get("prev_total_revenue", 0),
+                _fmt_optional_pct(r.get("revenue_mom_pct")),
             ]
             for r in t["rows"]
         ]
@@ -325,6 +387,8 @@ def build_table_matrix(
                 tot["prepaid_amount"],
                 tot["total_revenue"],
                 tot["avg_revenue"],
+                tot.get("prev_total_revenue", 0),
+                _fmt_optional_pct(tot.get("revenue_mom_pct")),
             ]
         )
         return "SM_4_DoanhThu", headers, rows

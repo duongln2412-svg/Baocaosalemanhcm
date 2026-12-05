@@ -73,6 +73,13 @@
             <th @click="toggleSort('sm1', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">
               <span x-text="filters.product + ' lũy kế'"></span> <span x-text="sortIcon('sm1', 'total_pttb')"></span>
             </th>
+            <th
+              @click="toggleSort('sm1', 'pttb_mom_pct')"
+              class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh Tổng HĐ theo ngày tạo với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              So sánh cùng kỳ <span x-text="sortIcon('sm1', 'pttb_mom_pct')"></span>
+            </th>
             <th @click="toggleSort('sm1', 'completion_rate')" class="min-w-[155px] cursor-pointer px-3 py-3 text-left">Tỉ lệ hoàn thành <span x-text="sortIcon('sm1', 'completion_rate')"></span></th>
             <th @click="toggleSort('sm1', 'online_count')" class="cursor-pointer px-3 py-3 text-right">HĐ online <span x-text="sortIcon('sm1', 'online_count')"></span></th>
             <th @click="toggleSort('sm1', 'normal_count')" class="cursor-pointer px-3 py-3 text-right">HĐ bình thường <span x-text="sortIcon('sm1', 'normal_count')"></span></th>
@@ -95,6 +102,16 @@
               <td class="px-3 py-2.5 text-slate-500 whitespace-nowrap" x-text="row.seniority"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.plan)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span
+                    :class="momBadgeClass(row.pttb_mom_diff)"
+                    class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold"
+                    x-text="fmtMomPctOrNew(row.pttb_mom_pct, row.total_pttb, row.prev_total_pttb)"
+                  ></span>
+                  <span class="text-[10px] text-slate-400" x-text="'CK: ' + fmtInt(row.prev_total_pttb) + ' (' + fmtSignedInt(row.pttb_mom_diff) + ')'"></span>
+                </div>
+              </td>
               <td class="px-3 py-2.5">
                 <div class="flex items-center gap-2">
                   <div class="w-20 progress-track">
@@ -125,6 +142,16 @@
             <td class="px-3 py-3"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.plan)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table1?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span
+                  :class="momBadgeClass(salemanTables.table1?.totals?.pttb_mom_diff)"
+                  class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold"
+                  x-text="fmtMomPctOrNew(salemanTables.table1?.totals?.pttb_mom_pct, salemanTables.table1?.totals?.total_pttb, salemanTables.table1?.totals?.prev_total_pttb)"
+                ></span>
+                <span class="text-[10px] font-normal text-slate-500" x-text="'CK: ' + fmtInt(salemanTables.table1?.totals?.prev_total_pttb) + ' (' + fmtSignedInt(salemanTables.table1?.totals?.pttb_mom_diff) + ')'"></span>
+              </div>
+            </td>
             <td class="px-3 py-3">
               <span class="font-bold tabular-nums" x-text="fmtPct(salemanTables.table1?.totals?.completion_rate)"></span>
             </td>
@@ -195,6 +222,13 @@
             <th @click="toggleSort('sm2', 'hcm_pct')" class="cursor-pointer px-3 py-3 text-right">% HCM <span x-text="sortIcon('sm2', 'hcm_pct')"></span></th>
             <th @click="toggleSort('sm2', 'province_count')" class="cursor-pointer px-3 py-3 text-right">HĐ bán Tỉnh <span x-text="sortIcon('sm2', 'province_count')"></span></th>
             <th @click="toggleSort('sm2', 'province_pct')" class="cursor-pointer px-3 py-3 text-right">% Tỉnh <span x-text="sortIcon('sm2', 'province_pct')"></span></th>
+            <th
+              @click="toggleSort('sm2', 'province_pct_mom_diff')"
+              class="min-w-[125px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh % bán Tỉnh kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              % Tỉnh cùng kỳ <span x-text="sortIcon('sm2', 'province_pct_mom_diff')"></span>
+            </th>
             <th class="px-3 py-3 text-left">Tỉnh bán nhiều nhất</th>
           </tr>
         </thead>
@@ -210,6 +244,17 @@
               <td class="px-3 py-2.5 text-right tabular-nums text-brand-600" x-text="fmtPct(row.hcm_pct)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-accent-700" x-text="fmtInt(row.province_count)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums text-accent-600" x-text="fmtPct(row.province_pct)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="row.prev_province_pct === null || row.prev_province_pct === undefined ? '—' : fmtPct(row.prev_province_pct)"></span>
+                  <span
+                    x-show="row.province_pct_mom_diff !== null && row.province_pct_mom_diff !== undefined"
+                    :class="momBadgeClass(row.province_pct_mom_diff)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtSignedPct(row.province_pct_mom_diff)"
+                  ></span>
+                </div>
+              </td>
               <td class="px-3 py-2.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <template x-if="row.top_province">
@@ -255,6 +300,17 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table2?.totals?.hcm_pct)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table2?.totals?.province_count)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table2?.totals?.province_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="salemanTables.table2?.totals?.prev_province_pct === null || salemanTables.table2?.totals?.prev_province_pct === undefined ? '—' : fmtPct(salemanTables.table2?.totals?.prev_province_pct)"></span>
+                <span
+                  x-show="salemanTables.table2?.totals?.province_pct_mom_diff !== null && salemanTables.table2?.totals?.province_pct_mom_diff !== undefined"
+                  :class="momBadgeClass(salemanTables.table2?.totals?.province_pct_mom_diff)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtSignedPct(salemanTables.table2?.totals?.province_pct_mom_diff)"
+                ></span>
+              </div>
+            </td>
             <td class="px-3 py-3" x-text="salemanTables.table2?.totals?.top_province ? (salemanTables.table2.totals.top_province.name + ' (' + salemanTables.table2.totals.top_province.count + ')') : '—'"></td>
           </tr>
         </tfoot>
@@ -321,6 +377,13 @@
             <th @click="toggleSort('sm3', 'prepaid_count')" class="cursor-pointer px-3 py-3 text-right">Tổng trả trước <span x-text="sortIcon('sm3', 'prepaid_count')"></span></th>
             <th @click="toggleSort('sm3', 'prepaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả trước <span x-text="sortIcon('sm3', 'prepaid_pct')"></span></th>
             <th @click="toggleSort('sm3', 'postpaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả sau <span x-text="sortIcon('sm3', 'postpaid_pct')"></span></th>
+            <th
+              @click="toggleSort('sm3', 'postpaid_pct_mom_diff')"
+              class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh % Trả sau kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              % Trả sau cùng kỳ <span x-text="sortIcon('sm3', 'postpaid_pct_mom_diff')"></span>
+            </th>
           </tr>
         </thead>
 
@@ -337,6 +400,17 @@
               <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-positive-700" x-text="fmtInt(row.prepaid_count)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums"><span class="rounded-full bg-positive-50 px-2 py-0.5 font-bold text-positive-700" x-text="fmtPct(row.prepaid_pct)"></span></td>
               <td class="px-3 py-2.5 text-right tabular-nums"><span class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600" x-text="fmtPct(row.postpaid_pct)"></span></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="row.prev_postpaid_pct === null || row.prev_postpaid_pct === undefined ? '—' : fmtPct(row.prev_postpaid_pct)"></span>
+                  <span
+                    x-show="row.postpaid_pct_mom_diff !== null && row.postpaid_pct_mom_diff !== undefined"
+                    :class="momBadgeClass(row.postpaid_pct_mom_diff, true)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtSignedPct(row.postpaid_pct_mom_diff)"
+                  ></span>
+                </div>
+              </td>
             </tr>
           </template>
         </tbody>
@@ -353,6 +427,17 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(salemanTables.table3?.totals?.prepaid_count)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table3?.totals?.prepaid_pct)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(salemanTables.table3?.totals?.postpaid_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="salemanTables.table3?.totals?.prev_postpaid_pct === null || salemanTables.table3?.totals?.prev_postpaid_pct === undefined ? '—' : fmtPct(salemanTables.table3?.totals?.prev_postpaid_pct)"></span>
+                <span
+                  x-show="salemanTables.table3?.totals?.postpaid_pct_mom_diff !== null && salemanTables.table3?.totals?.postpaid_pct_mom_diff !== undefined"
+                  :class="momBadgeClass(salemanTables.table3?.totals?.postpaid_pct_mom_diff, true)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtSignedPct(salemanTables.table3?.totals?.postpaid_pct_mom_diff)"
+                ></span>
+              </div>
+            </td>
           </tr>
         </tfoot>
       </table>
@@ -413,6 +498,13 @@
             <th @click="toggleSort('sm4', 'prepaid_amount')" class="cursor-pointer px-3 py-3 text-right">Số tiền trả trước <span x-text="sortIcon('sm4', 'prepaid_amount')"></span></th>
             <th @click="toggleSort('sm4', 'total_revenue')" class="cursor-pointer px-3 py-3 text-right">Tổng doanh thu <span x-text="sortIcon('sm4', 'total_revenue')"></span></th>
             <th @click="toggleSort('sm4', 'avg_revenue')" class="cursor-pointer px-3 py-3 text-right">BQ / HĐ <span x-text="sortIcon('sm4', 'avg_revenue')"></span></th>
+            <th
+              @click="toggleSort('sm4', 'revenue_mom_pct')"
+              class="min-w-[165px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh Tổng doanh thu kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              Tổng doanh thu cùng kỳ <span x-text="sortIcon('sm4', 'revenue_mom_pct')"></span>
+            </th>
           </tr>
         </thead>
 
@@ -427,6 +519,16 @@
               <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.prepaid_amount)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-bold text-positive-700" x-text="fmtVnd(row.total_revenue)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums text-brand-800 font-medium" x-text="fmtVnd(row.avg_revenue)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="fmtVnd(row.prev_total_revenue)"></span>
+                  <span
+                    :class="momBadgeClass(row.revenue_mom_diff)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtMomPctOrNew(row.revenue_mom_pct, row.total_revenue, row.prev_total_revenue)"
+                  ></span>
+                </div>
+              </td>
             </tr>
           </template>
         </tbody>
@@ -441,6 +543,16 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(salemanTables.table4?.totals?.prepaid_amount)"></td>
             <td class="px-3 py-3 text-right tabular-nums text-positive-700" x-text="fmtVnd(salemanTables.table4?.totals?.total_revenue)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(salemanTables.table4?.totals?.avg_revenue)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="fmtVnd(salemanTables.table4?.totals?.prev_total_revenue)"></span>
+                <span
+                  :class="momBadgeClass(salemanTables.table4?.totals?.revenue_mom_diff)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtMomPctOrNew(salemanTables.table4?.totals?.revenue_mom_pct, salemanTables.table4?.totals?.total_revenue, salemanTables.table4?.totals?.prev_total_revenue)"
+                ></span>
+              </div>
+            </td>
           </tr>
         </tfoot>
       </table>

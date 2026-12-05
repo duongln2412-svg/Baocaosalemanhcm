@@ -77,6 +77,8 @@ function businessDashboard(initialAuth = {}) {
 
     // Dữ liệu payload từ FastAPI
     dateColumns: [],
+    prevDateFrom: '',
+    prevDateTo: '',
     prepaidColumns: [1],
     packageColumns: [],
     kpi: {
@@ -90,6 +92,9 @@ function businessDashboard(initialAuth = {}) {
       hcm_ratio: 0,
       province_total: 0,
       total_revenue: 0,
+      prev_total_pttb: 0,
+      pttb_mom_diff: 0,
+      pttb_mom_pct: null,
     },
     animatedKpi: {
       total_pttb: 0,
@@ -240,6 +245,8 @@ function businessDashboard(initialAuth = {}) {
         }
         const data = await res.json();
         this.dateColumns = data.date_columns || [];
+        this.prevDateFrom = data.prev_date_from || '';
+        this.prevDateTo = data.prev_date_to || '';
         this.prepaidColumns = data.prepaid_columns || [1];
         this.packageColumns = data.package_columns || [];
         this.kpi = data.kpi || this.kpi;
@@ -514,8 +521,8 @@ function businessDashboard(initialAuth = {}) {
     // SẮP XẾP, TÌM KIẾM, PHÂN TRANG CHO 9 BẢNG
     // =========================================================================
     getValueByPath(obj, path) {
-      if (!obj || !path) return '';
-      return path.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : 0), obj);
+      if (!obj || !path) return null;
+      return path.split('.').reduce((acc, part) => (acc && acc[part] !== undefined ? acc[part] : null), obj);
     },
 
     toggleSort(tableId, key) {
@@ -562,6 +569,11 @@ function businessDashboard(initialAuth = {}) {
         list.sort((a, b) => {
           const va = this.getValueByPath(a, st.sortKey);
           const vb = this.getValueByPath(b, st.sortKey);
+          const aNull = va === null || va === undefined || va === '';
+          const bNull = vb === null || vb === undefined || vb === '';
+          if (aNull && bNull) return 0;
+          if (aNull) return 1;
+          if (bNull) return -1;
           if (typeof va === 'number' && typeof vb === 'number') {
             return (va - vb) * dir;
           }
@@ -929,6 +941,56 @@ function businessDashboard(initialAuth = {}) {
     fmtPct(val) {
       const num = Number(val || 0);
       return num.toFixed(1) + '%';
+    },
+
+    fmtSignedInt(val) {
+      const num = Math.round(Number(val || 0));
+      if (num > 0) return '+' + num.toLocaleString('vi-VN');
+      return num.toLocaleString('vi-VN');
+    },
+
+    fmtSignedPct(val) {
+      if (val === null || val === undefined) return '—';
+      const num = Number(val);
+      if (Number.isNaN(num)) return '—';
+      const prefix = num > 0 ? '+' : '';
+      return `${prefix}${num.toFixed(1)}%`;
+    },
+
+    fmtMomPctOrNew(pct, curr, prev) {
+      if (pct !== null && pct !== undefined && !Number.isNaN(Number(pct))) {
+        const num = Number(pct);
+        return `${num > 0 ? '+' : ''}${num.toFixed(1)}%`;
+      }
+      if (Number(curr || 0) > 0 && Number(prev || 0) <= 0) {
+        return 'Mới';
+      }
+      return '—';
+    },
+
+    momBadgeClass(diff, invertGood = false) {
+      if (diff === null || diff === undefined) {
+        return 'bg-slate-100 text-slate-500';
+      }
+      const num = Number(diff);
+      if (Number.isNaN(num) || num === 0) {
+        return 'bg-slate-100 text-slate-600';
+      }
+      const isGood = invertGood ? num < 0 : num > 0;
+      return isGood ? 'bg-positive-100 text-positive-700' : 'bg-rose-100 text-rose-600';
+    },
+
+    momTextClass(diff, invertGood = false) {
+      if (diff === null || diff === undefined) return 'text-slate-500';
+      const num = Number(diff);
+      if (Number.isNaN(num) || num === 0) return 'text-slate-600';
+      const isGood = invertGood ? num < 0 : num > 0;
+      return isGood ? 'text-positive-700' : 'text-rose-600';
+    },
+
+    prevPeriodShort() {
+      if (!this.prevDateFrom || !this.prevDateTo) return '';
+      return `${this.fmtDateShort(this.prevDateFrom)}–${this.fmtDateShort(this.prevDateTo)}`;
     },
 
     fmtDateShort(iso) {

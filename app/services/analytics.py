@@ -5,6 +5,7 @@ Toàn bộ công thức nghiệp vụ tập trung tại module này để dễ b
 
 from __future__ import annotations
 
+import calendar
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 import re
@@ -33,6 +34,72 @@ def _safe_pct(numerator: float, denominator: float) -> float:
     if not denominator or denominator <= 0:
         return 0.0
     return round((float(numerator) / float(denominator)) * 100.0, 1)
+
+
+def _shift_prev_month(d: date) -> date:
+    """Lùi ngày về đúng ngày tương ứng của tháng trước (xử lý an toàn ngày cuối tháng)."""
+    year = d.year
+    month = d.month - 1
+    if month == 0:
+        year -= 1
+        month = 12
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(d.day, last_day))
+
+
+def _calc_mom_pct(current: float, previous: float) -> Optional[float]:
+    """Tính % tăng/giảm so với cùng kỳ tháng trước; trả None nếu cùng kỳ = 0."""
+    if not previous or previous <= 0:
+        return None
+    return round(((float(current) - float(previous)) / float(previous)) * 100.0, 1)
+
+
+def _calc_pct_point_diff(current_pct: float, previous_pct: Optional[float]) -> Optional[float]:
+    """Tính chênh lệch điểm % (kỳ này - cùng kỳ); trả None nếu cùng kỳ không có dữ liệu."""
+    if previous_pct is None:
+        return None
+    return round(float(current_pct) - float(previous_pct), 1)
+
+
+_EMPTY_ENRICHED_COLS = [
+    "branch_code", "pkd_code", "cnql_code", "package_name", "created_date_str",
+    "is_online", "is_normal", "is_terminated", "prepaid_months", "is_prepaid",
+    "install_fee", "prepaid_amount", "total_revenue", "saleman_raw",
+    "saleman_key", "emp_code_key", "is_hcm", "province_code", "province_name",
+]
+
+
+def _filter_and_enrich_contracts(
+    raw_contracts: Optional[pd.DataFrame],
+    selected_branches: List[str],
+    d_from: date,
+    d_to: date,
+    province_map: Dict[str, str],
+) -> pd.DataFrame:
+    """Lọc hợp đồng theo chi nhánh & khoảng Ngày tạo HĐ rồi gắn nhãn HCM/Tỉnh."""
+    if raw_contracts is not None and not raw_contracts.empty and "created_dt" in raw_contracts.columns:
+        df = raw_contracts.copy()
+        if selected_branches:
+            df = df.loc[df["branch_code"].isin(selected_branches)].copy()
+        valid_dt = df["created_dt"].notna()
+        in_range = valid_dt & (df["created_dt"].dt.date >= d_from) & (df["created_dt"].dt.date <= d_to)
+        df = df.loc[in_range].copy()
+    else:
+        df = pd.DataFrame()
+
+    if not df.empty:
+        df["created_date_str"] = df["created_dt"].dt.strftime("%Y-%m-%d")
+        contract_keys = df["_contract_key"].tolist() if "_contract_key" in df.columns else [""] * len(df)
+        prov_info = [
+            _resolve_province_info(code, province_map, contract_code=ck)
+            for code, ck in zip(df["cnql_code"], contract_keys)
+        ]
+        df["is_hcm"] = [x[0] for x in prov_info]
+        df["province_code"] = [x[1] for x in prov_info]
+        df["province_name"] = [x[2] for x in prov_info]
+        return df
+
+    return pd.DataFrame(columns=_EMPTY_ENRICHED_COLS)
 
 
 def get_available_branches(dataset: LoadedDataset) -> List[str]:
@@ -279,15 +346,9 @@ def _match_salemen_contracts(
     contracts: pd.DataFrame,
     saleman_plan: pd.DataFrame,
     plan_col: str,
-) -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]]]:
-    """Khớp hợp đồng với danh sách nhân viên trong sheet chi nhánh ('Tên IBB\\n(theo inside)').
-
-    Ưu tiên khớp theo:
-    1) Tên IBB (theo inside) (chuẩn hóa, gồm cả phần trong ngoặc hoặc phần trước '@')
-    2) Acc nhân viên bán / tiền tố email trước '@'
-    3) Mã nhân viên
-    Nhân viên có trong kế hoạch nhưng chưa có HĐ vẫn được giữ lại (PTTB = 0).
-    """
+    prev_contracts: Optional[pd.DataFrame] = None,
+) -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]], pd.DataFrame]:
+    """Khớp hợp đồng kỳ hiện tại và cùng kỳ tháng trước với danh sách nhân viên trong sheet chi nhánh."""
     roster: Dict[str, Dict[str, Any]] = {}
     branch_key_index: Dict[Tuple[str, str], str] = {}
     key_index: Dict[str, str] = {}
@@ -311,11 +372,7 @@ def _match_salemen_contracts(
                     branch_key_index.setdefault((b_code, alias), sid)
                     key_index.setdefault(alias, sid)
 
-    if contracts.empty:
-        return contracts.assign(matched_saleman_id=pd.Series(dtype=str)), roster
-
-    matched_ids: List[str] = []
-    for _, row in contracts.iterrows():
+    def _resolve_sid(row: Any, allow_create_adhoc: bool) -> Optional[str]:
         s_key = str(row.get("saleman_key", "")).strip()
         e_key = str(row.get("emp_code_key", "")).strip()
         row_branch = str(row.get("branch_code", "")).strip()
@@ -325,30 +382,44 @@ def _match_salemen_contracts(
         for cand in cands:
             sid = branch_key_index.get((row_branch, cand))
             if sid:
-                break
-        if not sid:
-            for cand in cands:
-                sid = key_index.get(cand)
-                if sid:
-                    break
-        if not sid:
-            # Chưa có trong sheet kế hoạch -> tạo mục riêng để không sót doanh số
-            raw_name = str(row.get("saleman_raw", "Chưa xác định")).strip() or "Chưa xác định"
-            sid = f"ADHOC_{row['branch_code']}_{row['pkd_code']}_{normalize_key(raw_name)}"
-            if sid not in roster:
-                roster[sid] = {
-                    "saleman_id": sid,
-                    "branch_code": row["branch_code"],
-                    "pkd_code": row["pkd_code"],
-                    "saleman_name": raw_name,
-                    "seniority": "—",
-                    "plan": 0,
-                }
-        matched_ids.append(sid)
+                return sid
+        for cand in cands:
+            sid = key_index.get(cand)
+            if sid:
+                return sid
 
-    enriched = contracts.copy()
-    enriched["matched_saleman_id"] = matched_ids
-    return enriched, roster
+        raw_name = str(row.get("saleman_raw", "Chưa xác định")).strip() or "Chưa xác định"
+        adhoc_sid = f"ADHOC_{row['branch_code']}_{row['pkd_code']}_{normalize_key(raw_name)}"
+        if adhoc_sid in roster:
+            return adhoc_sid
+        if allow_create_adhoc:
+            roster[adhoc_sid] = {
+                "saleman_id": adhoc_sid,
+                "branch_code": row["branch_code"],
+                "pkd_code": row["pkd_code"],
+                "saleman_name": raw_name,
+                "seniority": "—",
+                "plan": 0,
+            }
+            return adhoc_sid
+        return None
+
+    if contracts.empty:
+        enriched = contracts.assign(matched_saleman_id=pd.Series(dtype=str))
+    else:
+        matched_ids = [_resolve_sid(row, allow_create_adhoc=True) or "" for _, row in contracts.iterrows()]
+        enriched = contracts.copy()
+        enriched["matched_saleman_id"] = matched_ids
+
+    if prev_contracts is None or prev_contracts.empty:
+        prev_base = prev_contracts if prev_contracts is not None else contracts.iloc[0:0]
+        prev_enriched = prev_base.assign(matched_saleman_id=pd.Series(dtype=str))
+    else:
+        prev_ids = [_resolve_sid(row, allow_create_adhoc=False) or "" for _, row in prev_contracts.iterrows()]
+        prev_enriched = prev_contracts.copy()
+        prev_enriched["matched_saleman_id"] = prev_ids
+
+    return enriched, roster, prev_enriched
 
 
 def build_dashboard_payload(
@@ -401,36 +472,11 @@ def build_dashboard_payload(
         plan_pkd_df["plan_fpl"] = plan_pkd_df["_sm_plan_fpl"].fillna(0).astype(int)
         plan_pkd_df = plan_pkd_df.drop(columns=["_sm_plan_fpl"])
 
-    # 2. Lọc hợp đồng theo chi nhánh và mốc thời gian (Ngày tạo HĐ)
-    if raw_contracts is not None and not raw_contracts.empty and "created_dt" in raw_contracts.columns:
-        df = raw_contracts.copy()
-        if selected_branches:
-            df = df.loc[df["branch_code"].isin(selected_branches)].copy()
-        valid_dt = df["created_dt"].notna()
-        in_range = valid_dt & (df["created_dt"].dt.date >= eff_from) & (df["created_dt"].dt.date <= eff_to)
-        df = df.loc[in_range].copy()
-    else:
-        df = pd.DataFrame()
-
-    if not df.empty:
-        df["created_date_str"] = df["created_dt"].dt.strftime("%Y-%m-%d")
-        contract_keys = df["_contract_key"].tolist() if "_contract_key" in df.columns else [""] * len(df)
-        prov_info = [
-            _resolve_province_info(code, dataset.province_map, contract_code=ck)
-            for code, ck in zip(df["cnql_code"], contract_keys)
-        ]
-        df["is_hcm"] = [x[0] for x in prov_info]
-        df["province_code"] = [x[1] for x in prov_info]
-        df["province_name"] = [x[2] for x in prov_info]
-    else:
-        df = pd.DataFrame(
-            columns=[
-                "branch_code", "pkd_code", "cnql_code", "package_name", "created_date_str",
-                "is_online", "is_normal", "is_terminated", "prepaid_months", "is_prepaid",
-                "install_fee", "prepaid_amount", "total_revenue", "saleman_raw",
-                "saleman_key", "emp_code_key", "is_hcm", "province_code", "province_name",
-            ]
-        )
+    # 2. Lọc hợp đồng theo chi nhánh và mốc thời gian (Ngày tạo HĐ) cho kỳ hiện tại & cùng kỳ tháng trước
+    prev_from = _shift_prev_month(eff_from)
+    prev_to = _shift_prev_month(eff_to)
+    df = _filter_and_enrich_contracts(raw_contracts, selected_branches, eff_from, eff_to, dataset.province_map)
+    prev_df = _filter_and_enrich_contracts(raw_contracts, selected_branches, prev_from, prev_to, dataset.province_map)
 
     date_columns = _build_date_columns(df, eff_from, eff_to)
     prepaid_columns = sorted({int(m) for m in df["prepaid_months"].dropna().tolist()}) if not df.empty else [1]
@@ -452,6 +498,9 @@ def build_dashboard_payload(
     if not df.empty:
         for b, p in zip(df["branch_code"], df["pkd_code"]):
             all_pkd_keys.add((str(b), str(p)))
+    if not prev_df.empty:
+        for b, p in zip(prev_df["branch_code"], prev_df["pkd_code"]):
+            all_pkd_keys.add((str(b), str(p)))
 
     def _pkd_sort_key(item: Tuple[str, str]) -> Tuple[int, str, int, str]:
         b, p = item
@@ -462,11 +511,16 @@ def build_dashboard_payload(
 
     sorted_pkd_keys = sorted(all_pkd_keys, key=_pkd_sort_key)
 
-    # Nhóm hợp đồng theo (branch_code, pkd_code)
+    # Nhóm hợp đồng theo (branch_code, pkd_code) cho cả kỳ hiện tại & cùng kỳ tháng trước
     pkd_groups: Dict[Tuple[str, str], pd.DataFrame] = {}
     if not df.empty:
         for key, grp in df.groupby(["branch_code", "pkd_code"]):
             pkd_groups[(str(key[0]), str(key[1]))] = grp
+
+    prev_pkd_groups: Dict[Tuple[str, str], pd.DataFrame] = {}
+    if not prev_df.empty:
+        for key, grp in prev_df.groupby(["branch_code", "pkd_code"]):
+            prev_pkd_groups[(str(key[0]), str(key[1]))] = grp
 
     # =========================================================================
     # TAB 1: TỔNG HỢP PHÒNG KINH DOANH (4 TABLE)
@@ -480,24 +534,30 @@ def build_dashboard_payload(
         lambda: {
             "plan": 0,
             "total_pttb": 0,
+            "prev_total_pttb": 0,
             "online_count": 0,
             "normal_count": 0,
             "terminated_count": 0,
             "daily": {d: 0 for d in date_columns},
             "hcm_count": 0,
             "province_count": 0,
+            "prev_province_count": 0,
             "province_counter": Counter(),
             "months": {str(m): 0 for m in prepaid_columns},
+            "prev_postpaid_count": 0,
             "install_fee": 0.0,
             "prepaid_amount": 0.0,
             "total_revenue": 0.0,
+            "prev_total_revenue": 0.0,
         }
     )
 
     for branch_code, pkd_code in sorted_pkd_keys:
         grp = pkd_groups.get((branch_code, pkd_code), df.iloc[0:0])
+        prev_grp = prev_pkd_groups.get((branch_code, pkd_code), prev_df.iloc[0:0])
         plan_val = pkd_plan_map.get((branch_code, pkd_code), 0)
         total_pttb = int(len(grp))
+        prev_total_pttb = int(len(prev_grp))
         online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
         normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
         term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
@@ -521,6 +581,9 @@ def build_dashboard_payload(
                 "pkd_label": pkd_label,
                 "plan": plan_val,
                 "total_pttb": total_pttb,
+                "prev_total_pttb": prev_total_pttb,
+                "pttb_mom_diff": total_pttb - prev_total_pttb,
+                "pttb_mom_pct": _calc_mom_pct(total_pttb, prev_total_pttb),
                 "completion_rate": comp_rate,
                 "online_count": online_cnt,
                 "normal_count": normal_cnt,
@@ -533,16 +596,22 @@ def build_dashboard_payload(
         b_item = branch_agg[branch_code]
         b_item["plan"] += plan_val
         b_item["total_pttb"] += total_pttb
+        b_item["prev_total_pttb"] += prev_total_pttb
         b_item["online_count"] += online_cnt
         b_item["normal_count"] += normal_cnt
         b_item["terminated_count"] += term_cnt
         for d_str, cnt in daily_counts.items():
             b_item["daily"][d_str] += cnt
 
-        # Table 2: HCM vs Tỉnh
+        # Table 2: HCM vs Tỉnh (+ % Tỉnh cùng kỳ)
         hcm_cnt, prov_cnt, top_prov, all_provs = _build_province_breakdown(grp, dataset.province_map)
+        prev_prov_cnt = int((~prev_grp["is_hcm"]).sum()) if prev_total_pttb else 0
+        prov_pct = _safe_pct(prov_cnt, total_pttb)
+        prev_prov_pct = _safe_pct(prev_prov_cnt, prev_total_pttb) if prev_total_pttb else None
+
         b_item["hcm_count"] += hcm_cnt
         b_item["province_count"] += prov_cnt
+        b_item["prev_province_count"] += prev_prov_cnt
         for p_item in all_provs:
             b_item["province_counter"][(p_item["code"], p_item["name"])] += p_item["count"]
         pkd_t2_rows.append(
@@ -555,13 +624,16 @@ def build_dashboard_payload(
                 "hcm_count": hcm_cnt,
                 "hcm_pct": _safe_pct(hcm_cnt, total_pttb),
                 "province_count": prov_cnt,
-                "province_pct": _safe_pct(prov_cnt, total_pttb),
+                "province_pct": prov_pct,
+                "prev_province_count": prev_prov_cnt,
+                "prev_province_pct": prev_prov_pct,
+                "province_pct_mom_diff": _calc_pct_point_diff(prov_pct, prev_prov_pct),
                 "top_province": top_prov,
                 "all_provinces": all_provs,
             }
         )
 
-        # Table 3: Trả trước / Trả sau
+        # Table 3: Trả trước / Trả sau (+ % Trả sau cùng kỳ)
         months_map = {str(m): 0 for m in prepaid_columns}
         if total_pttb:
             m_vc = grp["prepaid_months"].value_counts()
@@ -572,6 +644,11 @@ def build_dashboard_payload(
                     b_item["months"][key_m] += int(cnt)
         postpaid_cnt = months_map.get("1", 0)
         prepaid_cnt = total_pttb - postpaid_cnt
+        postpaid_pct = _safe_pct(postpaid_cnt, total_pttb)
+        prev_postpaid_cnt = int((prev_grp["prepaid_months"] == 1).sum()) if prev_total_pttb else 0
+        prev_postpaid_pct = _safe_pct(prev_postpaid_cnt, prev_total_pttb) if prev_total_pttb else None
+        b_item["prev_postpaid_count"] += prev_postpaid_cnt
+
         pkd_t3_rows.append(
             {
                 "row_type": "detail",
@@ -583,18 +660,28 @@ def build_dashboard_payload(
                 "postpaid_count": postpaid_cnt,
                 "prepaid_count": prepaid_cnt,
                 "prepaid_pct": _safe_pct(prepaid_cnt, total_pttb),
-                "postpaid_pct": _safe_pct(postpaid_cnt, total_pttb),
+                "postpaid_pct": postpaid_pct,
+                "prev_postpaid_count": prev_postpaid_cnt,
+                "prev_postpaid_pct": prev_postpaid_pct,
+                "postpaid_pct_mom_diff": _calc_pct_point_diff(postpaid_pct, prev_postpaid_pct),
             }
         )
 
-        # Table 4: Doanh thu
+        # Table 4: Doanh thu (+ Tổng doanh thu cùng kỳ)
         inst_fee = float(grp["install_fee"].sum()) if total_pttb else 0.0
         prep_amt = float(grp["prepaid_amount"].sum()) if total_pttb else 0.0
         tot_rev = inst_fee + prep_amt
         avg_rev = round(tot_rev / total_pttb, 0) if total_pttb else 0.0
+        prev_rev = (
+            float(prev_grp["install_fee"].sum()) + float(prev_grp["prepaid_amount"].sum())
+            if prev_total_pttb
+            else 0.0
+        )
+
         b_item["install_fee"] += inst_fee
         b_item["prepaid_amount"] += prep_amt
         b_item["total_revenue"] += tot_rev
+        b_item["prev_total_revenue"] += prev_rev
         pkd_t4_rows.append(
             {
                 "row_type": "detail",
@@ -606,6 +693,9 @@ def build_dashboard_payload(
                 "prepaid_amount": round(prep_amt, 0),
                 "total_revenue": round(tot_rev, 0),
                 "avg_revenue": avg_rev,
+                "prev_total_revenue": round(prev_rev, 0),
+                "revenue_mom_diff": round(tot_rev - prev_rev, 0),
+                "revenue_mom_pct": _calc_mom_pct(tot_rev, prev_rev),
             }
         )
 
@@ -616,6 +706,7 @@ def build_dashboard_payload(
     pkd_t4_branch_subtotals: Dict[str, Dict[str, Any]] = {}
     for b_code, agg in branch_agg.items():
         b_total = agg["total_pttb"]
+        b_prev_total = agg["prev_total_pttb"]
         pkd_t1_branch_subtotals[b_code] = {
             "row_type": "subtotal",
             "branch_code": b_code,
@@ -623,6 +714,9 @@ def build_dashboard_payload(
             "pkd_label": f"Tổng chi nhánh {b_code}",
             "plan": agg["plan"],
             "total_pttb": b_total,
+            "prev_total_pttb": b_prev_total,
+            "pttb_mom_diff": b_total - b_prev_total,
+            "pttb_mom_pct": _calc_mom_pct(b_total, b_prev_total),
             "completion_rate": _safe_pct(agg["normal_count"], agg["plan"]),
             "online_count": agg["online_count"],
             "normal_count": agg["normal_count"],
@@ -633,6 +727,8 @@ def build_dashboard_payload(
             {"code": code, "name": name, "count": cnt}
             for (code, name), cnt in agg["province_counter"].most_common()
         ]
+        b_prov_pct = _safe_pct(agg["province_count"], b_total)
+        b_prev_prov_pct = _safe_pct(agg["prev_province_count"], b_prev_total) if b_prev_total else None
         pkd_t2_branch_subtotals[b_code] = {
             "row_type": "subtotal",
             "branch_code": b_code,
@@ -642,12 +738,17 @@ def build_dashboard_payload(
             "hcm_count": agg["hcm_count"],
             "hcm_pct": _safe_pct(agg["hcm_count"], b_total),
             "province_count": agg["province_count"],
-            "province_pct": _safe_pct(agg["province_count"], b_total),
+            "province_pct": b_prov_pct,
+            "prev_province_count": agg["prev_province_count"],
+            "prev_province_pct": b_prev_prov_pct,
+            "province_pct_mom_diff": _calc_pct_point_diff(b_prov_pct, b_prev_prov_pct),
             "top_province": b_all_provs[0] if b_all_provs else None,
             "all_provinces": b_all_provs,
         }
         b_postpaid = agg["months"].get("1", 0)
         b_prepaid = b_total - b_postpaid
+        b_postpaid_pct = _safe_pct(b_postpaid, b_total)
+        b_prev_postpaid_pct = _safe_pct(agg["prev_postpaid_count"], b_prev_total) if b_prev_total else None
         pkd_t3_branch_subtotals[b_code] = {
             "row_type": "subtotal",
             "branch_code": b_code,
@@ -658,9 +759,13 @@ def build_dashboard_payload(
             "postpaid_count": b_postpaid,
             "prepaid_count": b_prepaid,
             "prepaid_pct": _safe_pct(b_prepaid, b_total),
-            "postpaid_pct": _safe_pct(b_postpaid, b_total),
+            "postpaid_pct": b_postpaid_pct,
+            "prev_postpaid_count": agg["prev_postpaid_count"],
+            "prev_postpaid_pct": b_prev_postpaid_pct,
+            "postpaid_pct_mom_diff": _calc_pct_point_diff(b_postpaid_pct, b_prev_postpaid_pct),
         }
         b_rev = agg["total_revenue"]
+        b_prev_rev = agg["prev_total_revenue"]
         pkd_t4_branch_subtotals[b_code] = {
             "row_type": "subtotal",
             "branch_code": b_code,
@@ -671,15 +776,22 @@ def build_dashboard_payload(
             "prepaid_amount": round(agg["prepaid_amount"], 0),
             "total_revenue": round(b_rev, 0),
             "avg_revenue": round(b_rev / b_total, 0) if b_total else 0.0,
+            "prev_total_revenue": round(b_prev_rev, 0),
+            "revenue_mom_diff": round(b_rev - b_prev_rev, 0),
+            "revenue_mom_pct": _calc_mom_pct(b_rev, b_prev_rev),
         }
 
-    # Tổng toàn bộ Tab 1
+    # Tổng toàn bộ Tab 1 (kỳ hiện tại & cùng kỳ tháng trước)
     grand_plan = sum(r["plan"] for r in pkd_t1_rows)
     grand_pttb = int(len(df))
+    prev_grand_pttb = int(len(prev_df))
     grand_online = int(df["is_online"].sum()) if grand_pttb else 0
     grand_normal = int(df["is_normal"].sum()) if grand_pttb else 0
     grand_term = int(df["is_terminated"].sum()) if grand_pttb else 0
     grand_hcm, grand_prov, grand_top_prov, grand_all_provs = _build_province_breakdown(df, dataset.province_map)
+    prev_grand_prov = int((~prev_df["is_hcm"]).sum()) if prev_grand_pttb else 0
+    grand_prov_pct = _safe_pct(grand_prov, grand_pttb)
+    prev_grand_prov_pct = _safe_pct(prev_grand_prov, prev_grand_pttb) if prev_grand_pttb else None
 
     grand_daily = {d: 0 for d in date_columns}
     if grand_pttb:
@@ -695,10 +807,18 @@ def build_dashboard_payload(
                 grand_months[km] = int(cnt)
     grand_postpaid = grand_months.get("1", 0)
     grand_prepaid = grand_pttb - grand_postpaid
+    grand_postpaid_pct = _safe_pct(grand_postpaid, grand_pttb)
+    prev_grand_postpaid = int((prev_df["prepaid_months"] == 1).sum()) if prev_grand_pttb else 0
+    prev_grand_postpaid_pct = _safe_pct(prev_grand_postpaid, prev_grand_pttb) if prev_grand_pttb else None
 
     grand_install = float(df["install_fee"].sum()) if grand_pttb else 0.0
     grand_prepaid_amt = float(df["prepaid_amount"].sum()) if grand_pttb else 0.0
     grand_revenue = grand_install + grand_prepaid_amt
+    prev_grand_revenue = (
+        float(prev_df["install_fee"].sum()) + float(prev_df["prepaid_amount"].sum())
+        if prev_grand_pttb
+        else 0.0
+    )
 
     pkd_tables = {
         "table1": {
@@ -709,6 +829,9 @@ def build_dashboard_payload(
                 "pkd_code": f"{len(pkd_t1_rows)} Phòng KD",
                 "plan": grand_plan,
                 "total_pttb": grand_pttb,
+                "prev_total_pttb": prev_grand_pttb,
+                "pttb_mom_diff": grand_pttb - prev_grand_pttb,
+                "pttb_mom_pct": _calc_mom_pct(grand_pttb, prev_grand_pttb),
                 "completion_rate": _safe_pct(grand_normal, grand_plan),
                 "online_count": grand_online,
                 "normal_count": grand_normal,
@@ -726,7 +849,10 @@ def build_dashboard_payload(
                 "hcm_count": grand_hcm,
                 "hcm_pct": _safe_pct(grand_hcm, grand_pttb),
                 "province_count": grand_prov,
-                "province_pct": _safe_pct(grand_prov, grand_pttb),
+                "province_pct": grand_prov_pct,
+                "prev_province_count": prev_grand_prov,
+                "prev_province_pct": prev_grand_prov_pct,
+                "province_pct_mom_diff": _calc_pct_point_diff(grand_prov_pct, prev_grand_prov_pct),
                 "top_province": grand_top_prov,
                 "all_provinces": grand_all_provs,
             },
@@ -742,7 +868,10 @@ def build_dashboard_payload(
                 "postpaid_count": grand_postpaid,
                 "prepaid_count": grand_prepaid,
                 "prepaid_pct": _safe_pct(grand_prepaid, grand_pttb),
-                "postpaid_pct": _safe_pct(grand_postpaid, grand_pttb),
+                "postpaid_pct": grand_postpaid_pct,
+                "prev_postpaid_count": prev_grand_postpaid,
+                "prev_postpaid_pct": prev_grand_postpaid_pct,
+                "postpaid_pct_mom_diff": _calc_pct_point_diff(grand_postpaid_pct, prev_grand_postpaid_pct),
             },
         },
         "table4": {
@@ -756,6 +885,9 @@ def build_dashboard_payload(
                 "prepaid_amount": round(grand_prepaid_amt, 0),
                 "total_revenue": round(grand_revenue, 0),
                 "avg_revenue": round(grand_revenue / grand_pttb, 0) if grand_pttb else 0.0,
+                "prev_total_revenue": round(prev_grand_revenue, 0),
+                "revenue_mom_diff": round(grand_revenue - prev_grand_revenue, 0),
+                "revenue_mom_pct": _calc_mom_pct(grand_revenue, prev_grand_revenue),
             },
         },
     }
@@ -763,11 +895,17 @@ def build_dashboard_payload(
     # =========================================================================
     # TAB 2: CHI TIẾT SALEMAN (5 TABLE)
     # =========================================================================
-    sm_df, roster = _match_salemen_contracts(df, saleman_plan_df, plan_col)
+    sm_df, roster, prev_sm_df = _match_salemen_contracts(df, saleman_plan_df, plan_col, prev_contracts=prev_df)
     sm_groups: Dict[str, pd.DataFrame] = {}
     if not sm_df.empty:
         for sid, grp in sm_df.groupby("matched_saleman_id"):
             sm_groups[str(sid)] = grp
+
+    prev_sm_groups: Dict[str, pd.DataFrame] = {}
+    if not prev_sm_df.empty:
+        for sid, grp in prev_sm_df.groupby("matched_saleman_id"):
+            if str(sid):
+                prev_sm_groups[str(sid)] = grp
 
     sorted_roster = [
         sm
@@ -783,6 +921,11 @@ def build_dashboard_payload(
         if not sm_df.empty
         else sm_df
     )
+    prev_sm_filtered_df = (
+        prev_sm_df.loc[prev_sm_df["matched_saleman_id"].isin(kept_saleman_ids)].copy()
+        if not prev_sm_df.empty
+        else prev_sm_df
+    )
 
     sm_t1_rows: List[Dict[str, Any]] = []
     sm_t2_rows: List[Dict[str, Any]] = []
@@ -796,9 +939,11 @@ def build_dashboard_payload(
     for sm in sorted_roster:
         sid = sm["saleman_id"]
         grp = sm_groups.get(sid, sm_df.iloc[0:0])
+        prev_grp = prev_sm_groups.get(sid, prev_sm_df.iloc[0:0])
         plan_val = int(sm["plan"])
         sm_plan_total += plan_val
         total_pttb = int(len(grp))
+        prev_total_pttb = int(len(prev_grp))
         online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
         normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
         term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
@@ -810,7 +955,7 @@ def build_dashboard_payload(
                 if d_str in daily_counts:
                     daily_counts[d_str] = int(cnt)
 
-        # Table 1: PTTB từng saleman
+        # Table 1: PTTB từng saleman (+ So sánh cùng kỳ)
         sm_t1_rows.append(
             {
                 "branch_code": sm["branch_code"],
@@ -819,6 +964,9 @@ def build_dashboard_payload(
                 "seniority": sm["seniority"],
                 "plan": plan_val,
                 "total_pttb": total_pttb,
+                "prev_total_pttb": prev_total_pttb,
+                "pttb_mom_diff": total_pttb - prev_total_pttb,
+                "pttb_mom_pct": _calc_mom_pct(total_pttb, prev_total_pttb),
                 "completion_rate": comp_rate,
                 "online_count": online_cnt,
                 "normal_count": normal_cnt,
@@ -827,8 +975,11 @@ def build_dashboard_payload(
             }
         )
 
-        # Table 2: Bán HCM vs Bán tỉnh
+        # Table 2: Bán HCM vs Bán tỉnh (+ % Tỉnh cùng kỳ)
         hcm_cnt, prov_cnt, top_prov, all_provs = _build_province_breakdown(grp, dataset.province_map)
+        prov_pct = _safe_pct(prov_cnt, total_pttb)
+        prev_prov_cnt = int((~prev_grp["is_hcm"]).sum()) if prev_total_pttb else 0
+        prev_prov_pct = _safe_pct(prev_prov_cnt, prev_total_pttb) if prev_total_pttb else None
         sm_t2_rows.append(
             {
                 "branch_code": sm["branch_code"],
@@ -838,13 +989,16 @@ def build_dashboard_payload(
                 "hcm_count": hcm_cnt,
                 "hcm_pct": _safe_pct(hcm_cnt, total_pttb),
                 "province_count": prov_cnt,
-                "province_pct": _safe_pct(prov_cnt, total_pttb),
+                "province_pct": prov_pct,
+                "prev_province_count": prev_prov_cnt,
+                "prev_province_pct": prev_prov_pct,
+                "province_pct_mom_diff": _calc_pct_point_diff(prov_pct, prev_prov_pct),
                 "top_province": top_prov,
                 "all_provinces": all_provs,
             }
         )
 
-        # Table 3: Trả trước / Trả sau
+        # Table 3: Trả trước / Trả sau (+ % Trả sau cùng kỳ)
         months_map = {str(m): 0 for m in prepaid_columns}
         if total_pttb:
             for m_val, cnt in grp["prepaid_months"].value_counts().items():
@@ -853,6 +1007,9 @@ def build_dashboard_payload(
                     months_map[km] = int(cnt)
         postpaid_cnt = months_map.get("1", 0)
         prepaid_cnt = total_pttb - postpaid_cnt
+        postpaid_pct = _safe_pct(postpaid_cnt, total_pttb)
+        prev_postpaid_cnt = int((prev_grp["prepaid_months"] == 1).sum()) if prev_total_pttb else 0
+        prev_postpaid_pct = _safe_pct(prev_postpaid_cnt, prev_total_pttb) if prev_total_pttb else None
         sm_t3_rows.append(
             {
                 "branch_code": sm["branch_code"],
@@ -863,14 +1020,22 @@ def build_dashboard_payload(
                 "postpaid_count": postpaid_cnt,
                 "prepaid_count": prepaid_cnt,
                 "prepaid_pct": _safe_pct(prepaid_cnt, total_pttb),
-                "postpaid_pct": _safe_pct(postpaid_cnt, total_pttb),
+                "postpaid_pct": postpaid_pct,
+                "prev_postpaid_count": prev_postpaid_cnt,
+                "prev_postpaid_pct": prev_postpaid_pct,
+                "postpaid_pct_mom_diff": _calc_pct_point_diff(postpaid_pct, prev_postpaid_pct),
             }
         )
 
-        # Table 4: Doanh thu
+        # Table 4: Doanh thu (+ Tổng doanh thu cùng kỳ)
         inst_fee = float(grp["install_fee"].sum()) if total_pttb else 0.0
         prep_amt = float(grp["prepaid_amount"].sum()) if total_pttb else 0.0
         tot_rev = inst_fee + prep_amt
+        prev_rev = (
+            float(prev_grp["install_fee"].sum()) + float(prev_grp["prepaid_amount"].sum())
+            if prev_total_pttb
+            else 0.0
+        )
         sm_t4_rows.append(
             {
                 "branch_code": sm["branch_code"],
@@ -881,6 +1046,9 @@ def build_dashboard_payload(
                 "prepaid_amount": round(prep_amt, 0),
                 "total_revenue": round(tot_rev, 0),
                 "avg_revenue": round(tot_rev / total_pttb, 0) if total_pttb else 0.0,
+                "prev_total_revenue": round(prev_rev, 0),
+                "revenue_mom_diff": round(tot_rev - prev_rev, 0),
+                "revenue_mom_pct": _calc_mom_pct(tot_rev, prev_rev),
             }
         )
 
@@ -904,10 +1072,14 @@ def build_dashboard_payload(
 
     # Tổng cộng riêng cho Tab 2 Saleman (đã loại bỏ phòng Ecom + Dịch thuật + Prepaid)
     sm_pttb = int(len(sm_filtered_df))
+    prev_sm_pttb = int(len(prev_sm_filtered_df))
     sm_online = int(sm_filtered_df["is_online"].sum()) if sm_pttb else 0
     sm_normal = int(sm_filtered_df["is_normal"].sum()) if sm_pttb else 0
     sm_term = int(sm_filtered_df["is_terminated"].sum()) if sm_pttb else 0
     sm_hcm, sm_prov, sm_top_prov, sm_all_provs = _build_province_breakdown(sm_filtered_df, dataset.province_map)
+    prev_sm_prov = int((~prev_sm_filtered_df["is_hcm"]).sum()) if prev_sm_pttb else 0
+    sm_prov_pct = _safe_pct(sm_prov, sm_pttb)
+    prev_sm_prov_pct = _safe_pct(prev_sm_prov, prev_sm_pttb) if prev_sm_pttb else None
 
     sm_daily = {d: 0 for d in date_columns}
     if sm_pttb:
@@ -923,10 +1095,18 @@ def build_dashboard_payload(
                 sm_months[km] = int(cnt)
     sm_postpaid = sm_months.get("1", 0)
     sm_prepaid = sm_pttb - sm_postpaid
+    sm_postpaid_pct = _safe_pct(sm_postpaid, sm_pttb)
+    prev_sm_postpaid = int((prev_sm_filtered_df["prepaid_months"] == 1).sum()) if prev_sm_pttb else 0
+    prev_sm_postpaid_pct = _safe_pct(prev_sm_postpaid, prev_sm_pttb) if prev_sm_pttb else None
 
     sm_install = float(sm_filtered_df["install_fee"].sum()) if sm_pttb else 0.0
     sm_prepaid_amt = float(sm_filtered_df["prepaid_amount"].sum()) if sm_pttb else 0.0
     sm_revenue = sm_install + sm_prepaid_amt
+    prev_sm_revenue = (
+        float(prev_sm_filtered_df["install_fee"].sum()) + float(prev_sm_filtered_df["prepaid_amount"].sum())
+        if prev_sm_pttb
+        else 0.0
+    )
 
     saleman_tables = {
         "table1": {
@@ -938,6 +1118,9 @@ def build_dashboard_payload(
                 "seniority": "",
                 "plan": sm_plan_total,
                 "total_pttb": sm_pttb,
+                "prev_total_pttb": prev_sm_pttb,
+                "pttb_mom_diff": sm_pttb - prev_sm_pttb,
+                "pttb_mom_pct": _calc_mom_pct(sm_pttb, prev_sm_pttb),
                 "completion_rate": _safe_pct(sm_normal, sm_plan_total),
                 "online_count": sm_online,
                 "normal_count": sm_normal,
@@ -955,7 +1138,10 @@ def build_dashboard_payload(
                 "hcm_count": sm_hcm,
                 "hcm_pct": _safe_pct(sm_hcm, sm_pttb),
                 "province_count": sm_prov,
-                "province_pct": _safe_pct(sm_prov, sm_pttb),
+                "province_pct": sm_prov_pct,
+                "prev_province_count": prev_sm_prov,
+                "prev_province_pct": prev_sm_prov_pct,
+                "province_pct_mom_diff": _calc_pct_point_diff(sm_prov_pct, prev_sm_prov_pct),
                 "top_province": sm_top_prov,
                 "all_provinces": sm_all_provs,
             },
@@ -971,7 +1157,10 @@ def build_dashboard_payload(
                 "postpaid_count": sm_postpaid,
                 "prepaid_count": sm_prepaid,
                 "prepaid_pct": _safe_pct(sm_prepaid, sm_pttb),
-                "postpaid_pct": _safe_pct(sm_postpaid, sm_pttb),
+                "postpaid_pct": sm_postpaid_pct,
+                "prev_postpaid_count": prev_sm_postpaid,
+                "prev_postpaid_pct": prev_sm_postpaid_pct,
+                "postpaid_pct_mom_diff": _calc_pct_point_diff(sm_postpaid_pct, prev_sm_postpaid_pct),
             },
         },
         "table4": {
@@ -985,6 +1174,9 @@ def build_dashboard_payload(
                 "prepaid_amount": round(sm_prepaid_amt, 0),
                 "total_revenue": round(sm_revenue, 0),
                 "avg_revenue": round(sm_revenue / sm_pttb, 0) if sm_pttb else 0.0,
+                "prev_total_revenue": round(prev_sm_revenue, 0),
+                "revenue_mom_diff": round(sm_revenue - prev_sm_revenue, 0),
+                "revenue_mom_pct": _calc_mom_pct(sm_revenue, prev_sm_revenue),
             },
         },
         "table5": {
@@ -1056,12 +1248,17 @@ def build_dashboard_payload(
         hcm_ratio=_safe_pct(grand_hcm, grand_pttb),
         province_total=grand_prov,
         total_revenue=round(grand_revenue, 0),
+        prev_total_pttb=prev_grand_pttb,
+        pttb_mom_diff=grand_pttb - prev_grand_pttb,
+        pttb_mom_pct=_calc_mom_pct(grand_pttb, prev_grand_pttb),
     )
 
     return DashboardPayload(
         product=product,
         date_from=eff_from.isoformat(),
         date_to=eff_to.isoformat(),
+        prev_date_from=prev_from.isoformat(),
+        prev_date_to=prev_to.isoformat(),
         selected_branches=selected_branches,
         date_columns=date_columns,
         prepaid_columns=prepaid_columns,

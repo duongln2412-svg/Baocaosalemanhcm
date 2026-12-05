@@ -102,6 +102,13 @@
             <th @click="toggleSort('pkd1', 'total_pttb')" class="cursor-pointer px-3 py-3 text-right">
               Tổng PTTB <span x-text="sortIcon('pkd1', 'total_pttb')"></span>
             </th>
+            <th
+              @click="toggleSort('pkd1', 'pttb_mom_pct')"
+              class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh Tổng HĐ theo ngày tạo với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              So sánh cùng kỳ <span x-text="sortIcon('pkd1', 'pttb_mom_pct')"></span>
+            </th>
             <th @click="toggleSort('pkd1', 'completion_rate')" class="min-w-[155px] cursor-pointer px-3 py-3 text-left">
               Tỉ lệ hoàn thành <span x-text="sortIcon('pkd1', 'completion_rate')"></span>
             </th>
@@ -142,6 +149,16 @@
               </td>
               <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.plan)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span
+                    :class="momBadgeClass(row.pttb_mom_diff)"
+                    class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold"
+                    x-text="fmtMomPctOrNew(row.pttb_mom_pct, row.total_pttb, row.prev_total_pttb)"
+                  ></span>
+                  <span class="text-[10px] text-slate-400" x-text="'CK: ' + fmtInt(row.prev_total_pttb) + ' (' + fmtSignedInt(row.pttb_mom_diff) + ')'"></span>
+                </div>
+              </td>
               <td class="px-3 py-2.5">
                 <div class="flex items-center gap-2">
                   <div class="w-20 progress-track">
@@ -171,7 +188,7 @@
             </tr>
           </template>
           <tr x-show="getPkdDisplayRows('pkd1', pkdTables.table1).length === 0">
-            <td :colspan="8 + dateColumns.length" class="px-4 py-8 text-center text-slate-400">
+            <td :colspan="9 + dateColumns.length" class="px-4 py-8 text-center text-slate-400">
               Không có dữ liệu phù hợp với bộ lọc hiện tại.
             </td>
           </tr>
@@ -183,6 +200,16 @@
             <td class="sticky-col-2 px-3 py-3 text-brand-700" x-text="pkdTables.table1?.totals?.pkd_code || ''"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.plan)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table1?.totals?.total_pttb)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span
+                  :class="momBadgeClass(pkdTables.table1?.totals?.pttb_mom_diff)"
+                  class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold"
+                  x-text="fmtMomPctOrNew(pkdTables.table1?.totals?.pttb_mom_pct, pkdTables.table1?.totals?.total_pttb, pkdTables.table1?.totals?.prev_total_pttb)"
+                ></span>
+                <span class="text-[10px] font-normal text-slate-500" x-text="'CK: ' + fmtInt(pkdTables.table1?.totals?.prev_total_pttb) + ' (' + fmtSignedInt(pkdTables.table1?.totals?.pttb_mom_diff) + ')'"></span>
+              </div>
+            </td>
             <td class="px-3 py-3">
               <div class="flex items-center gap-2">
                 <div class="w-20 progress-track">
@@ -255,6 +282,13 @@
             <th @click="toggleSort('pkd2', 'hcm_pct')" class="cursor-pointer px-3 py-3 text-right">% HCM <span x-text="sortIcon('pkd2', 'hcm_pct')"></span></th>
             <th @click="toggleSort('pkd2', 'province_count')" class="cursor-pointer px-3 py-3 text-right">PTTB bán Tỉnh <span x-text="sortIcon('pkd2', 'province_count')"></span></th>
             <th @click="toggleSort('pkd2', 'province_pct')" class="cursor-pointer px-3 py-3 text-right">% Tỉnh <span x-text="sortIcon('pkd2', 'province_pct')"></span></th>
+            <th
+              @click="toggleSort('pkd2', 'province_pct_mom_diff')"
+              class="min-w-[125px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh % bán Tỉnh kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              % Tỉnh cùng kỳ <span x-text="sortIcon('pkd2', 'province_pct_mom_diff')"></span>
+            </th>
             <th class="min-w-[260px] px-3 py-3 text-left">TOP tỉnh bán nhiều nhất & Chi tiết</th>
           </tr>
         </thead>
@@ -277,6 +311,17 @@
               <td class="px-3 py-2.5 text-right tabular-nums text-brand-600" x-text="fmtPct(row.hcm_pct)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-accent-700" x-text="fmtInt(row.province_count)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums text-accent-600" x-text="fmtPct(row.province_pct)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="row.prev_province_pct === null || row.prev_province_pct === undefined ? '—' : fmtPct(row.prev_province_pct)"></span>
+                  <span
+                    x-show="row.province_pct_mom_diff !== null && row.province_pct_mom_diff !== undefined"
+                    :class="momBadgeClass(row.province_pct_mom_diff)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtSignedPct(row.province_pct_mom_diff)"
+                  ></span>
+                </div>
+              </td>
               <td class="px-3 py-2.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <template x-if="row.top_province">
@@ -316,7 +361,7 @@
             </tr>
           </template>
           <tr x-show="getPkdDisplayRows('pkd2', pkdTables.table2).length === 0">
-            <td colspan="8" class="px-4 py-8 text-center text-slate-400">
+            <td colspan="9" class="px-4 py-8 text-center text-slate-400">
               Không có dữ liệu phù hợp với bộ lọc hiện tại.
             </td>
           </tr>
@@ -331,6 +376,17 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table2?.totals?.hcm_pct)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table2?.totals?.province_count)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table2?.totals?.province_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="pkdTables.table2?.totals?.prev_province_pct === null || pkdTables.table2?.totals?.prev_province_pct === undefined ? '—' : fmtPct(pkdTables.table2?.totals?.prev_province_pct)"></span>
+                <span
+                  x-show="pkdTables.table2?.totals?.province_pct_mom_diff !== null && pkdTables.table2?.totals?.province_pct_mom_diff !== undefined"
+                  :class="momBadgeClass(pkdTables.table2?.totals?.province_pct_mom_diff)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtSignedPct(pkdTables.table2?.totals?.province_pct_mom_diff)"
+                ></span>
+              </div>
+            </td>
             <td class="px-3 py-3">
               <span x-show="pkdTables.table2?.totals?.top_province" x-text="'TOP toàn khu vực: ' + (pkdTables.table2?.totals?.top_province?.name || '') + ' (' + (pkdTables.table2?.totals?.top_province?.count || 0) + ' HĐ)'"></span>
             </td>
@@ -393,6 +449,13 @@
             <th @click="toggleSort('pkd3', 'prepaid_count')" class="cursor-pointer px-3 py-3 text-right">Tổng trả trước <span x-text="sortIcon('pkd3', 'prepaid_count')"></span></th>
             <th @click="toggleSort('pkd3', 'prepaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả trước <span x-text="sortIcon('pkd3', 'prepaid_pct')"></span></th>
             <th @click="toggleSort('pkd3', 'postpaid_pct')" class="cursor-pointer px-3 py-3 text-right">% Trả sau <span x-text="sortIcon('pkd3', 'postpaid_pct')"></span></th>
+            <th
+              @click="toggleSort('pkd3', 'postpaid_pct_mom_diff')"
+              class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh % Trả sau kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              % Trả sau cùng kỳ <span x-text="sortIcon('pkd3', 'postpaid_pct_mom_diff')"></span>
+            </th>
           </tr>
         </thead>
 
@@ -420,10 +483,21 @@
               <td class="px-3 py-2.5 text-right tabular-nums">
                 <span class="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600" x-text="fmtPct(row.postpaid_pct)"></span>
               </td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="row.prev_postpaid_pct === null || row.prev_postpaid_pct === undefined ? '—' : fmtPct(row.prev_postpaid_pct)"></span>
+                  <span
+                    x-show="row.postpaid_pct_mom_diff !== null && row.postpaid_pct_mom_diff !== undefined"
+                    :class="momBadgeClass(row.postpaid_pct_mom_diff, true)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtSignedPct(row.postpaid_pct_mom_diff)"
+                  ></span>
+                </div>
+              </td>
             </tr>
           </template>
           <tr x-show="getPkdDisplayRows('pkd3', pkdTables.table3).length === 0">
-            <td :colspan="6 + prepaidColumns.length" class="px-4 py-8 text-center text-slate-400">
+            <td :colspan="7 + prepaidColumns.length" class="px-4 py-8 text-center text-slate-400">
               Không có dữ liệu phù hợp với bộ lọc hiện tại.
             </td>
           </tr>
@@ -440,6 +514,17 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtInt(pkdTables.table3?.totals?.prepaid_count)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table3?.totals?.prepaid_pct)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtPct(pkdTables.table3?.totals?.postpaid_pct)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="pkdTables.table3?.totals?.prev_postpaid_pct === null || pkdTables.table3?.totals?.prev_postpaid_pct === undefined ? '—' : fmtPct(pkdTables.table3?.totals?.prev_postpaid_pct)"></span>
+                <span
+                  x-show="pkdTables.table3?.totals?.postpaid_pct_mom_diff !== null && pkdTables.table3?.totals?.postpaid_pct_mom_diff !== undefined"
+                  :class="momBadgeClass(pkdTables.table3?.totals?.postpaid_pct_mom_diff, true)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtSignedPct(pkdTables.table3?.totals?.postpaid_pct_mom_diff)"
+                ></span>
+              </div>
+            </td>
           </tr>
         </tfoot>
       </table>
@@ -494,6 +579,13 @@
             <th @click="toggleSort('pkd4', 'prepaid_amount')" class="cursor-pointer px-3 py-3 text-right">Tổng Tiền trả trước <span x-text="sortIcon('pkd4', 'prepaid_amount')"></span></th>
             <th @click="toggleSort('pkd4', 'total_revenue')" class="cursor-pointer px-3 py-3 text-right">Tổng doanh thu <span x-text="sortIcon('pkd4', 'total_revenue')"></span></th>
             <th @click="toggleSort('pkd4', 'avg_revenue')" class="cursor-pointer px-3 py-3 text-right">Doanh thu BQ / HĐ <span x-text="sortIcon('pkd4', 'avg_revenue')"></span></th>
+            <th
+              @click="toggleSort('pkd4', 'revenue_mom_pct')"
+              class="min-w-[165px] cursor-pointer px-3 py-3 text-right"
+              :title="'So sánh Tổng doanh thu kỳ này với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+            >
+              Tổng doanh thu cùng kỳ <span x-text="sortIcon('pkd4', 'revenue_mom_pct')"></span>
+            </th>
           </tr>
         </thead>
 
@@ -515,10 +607,20 @@
               <td class="px-3 py-2.5 text-right tabular-nums" x-text="fmtVnd(row.prepaid_amount)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-bold text-positive-700" x-text="fmtVnd(row.total_revenue)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-semibold text-brand-800" x-text="fmtVnd(row.avg_revenue)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
+                <div class="inline-flex flex-col items-end gap-0.5">
+                  <span class="font-semibold text-slate-700" x-text="fmtVnd(row.prev_total_revenue)"></span>
+                  <span
+                    :class="momBadgeClass(row.revenue_mom_diff)"
+                    class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                    x-text="fmtMomPctOrNew(row.revenue_mom_pct, row.total_revenue, row.prev_total_revenue)"
+                  ></span>
+                </div>
+              </td>
             </tr>
           </template>
           <tr x-show="getPkdDisplayRows('pkd4', pkdTables.table4).length === 0">
-            <td colspan="7" class="px-4 py-8 text-center text-slate-400">
+            <td colspan="8" class="px-4 py-8 text-center text-slate-400">
               Không có dữ liệu phù hợp với bộ lọc hiện tại.
             </td>
           </tr>
@@ -533,6 +635,16 @@
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(pkdTables.table4?.totals?.prepaid_amount)"></td>
             <td class="px-3 py-3 text-right tabular-nums text-positive-700" x-text="fmtVnd(pkdTables.table4?.totals?.total_revenue)"></td>
             <td class="px-3 py-3 text-right tabular-nums" x-text="fmtVnd(pkdTables.table4?.totals?.avg_revenue)"></td>
+            <td class="px-3 py-3 text-right tabular-nums whitespace-nowrap">
+              <div class="inline-flex flex-col items-end gap-0.5">
+                <span x-text="fmtVnd(pkdTables.table4?.totals?.prev_total_revenue)"></span>
+                <span
+                  :class="momBadgeClass(pkdTables.table4?.totals?.revenue_mom_diff)"
+                  class="inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+                  x-text="fmtMomPctOrNew(pkdTables.table4?.totals?.revenue_mom_pct, pkdTables.table4?.totals?.total_revenue, pkdTables.table4?.totals?.prev_total_revenue)"
+                ></span>
+              </div>
+            </td>
           </tr>
         </tfoot>
       </table>
