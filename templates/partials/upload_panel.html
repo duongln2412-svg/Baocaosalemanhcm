@@ -178,6 +178,13 @@
       <template x-for="prod in (status.staged_products || [])" :key="'staged-' + prod">
         <span class="inline-flex items-center gap-1.5 rounded-full border border-accent-200 bg-accent-50 px-2.5 py-0.5 text-[11px] font-semibold text-accent-800">
           <span x-text="'Bản lọc trùng Data ' + prod"></span>
+          <button
+            type="button"
+            @click="syncStaged(prod)"
+            :disabled="uploading"
+            class="rounded bg-positive-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-positive-700 disabled:opacity-50"
+            title="Đẩy ngay bản đã lọc trùng lên Google Sheets"
+          >Đồng bộ Sheet</button>
           <a
             :href="'/api/upload/staged/' + prod + '/download'"
             class="underline hover:text-brand-900"

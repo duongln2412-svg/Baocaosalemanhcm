@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     google_spreadsheet_id: str = Field(default="1qK31VCybXnwsKCAx_YCMKiqq1oUb8Bj_")
     google_service_account_file: str = Field(default="./credentials/service_account.json")
     google_service_account_json: str = Field(default="")
+    google_apps_script_url: str = Field(default="")
+    google_apps_script_secret: str = Field(default="")
 
     gid_plan_summary: str = Field(default="171964806")
     gid_sales_int: str = Field(default="1845055220")

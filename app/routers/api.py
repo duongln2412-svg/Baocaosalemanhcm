@@ -37,6 +37,7 @@ from app.services.sheets_uploader import (
     clear_staged_contracts,
     get_staged_csv_bytes,
     sync_contracts_upload,
+    sync_staged_to_sheets,
 )
 
 router = APIRouter(prefix="/api", tags=["Báo cáo Kinh doanh API"])
@@ -287,6 +288,31 @@ def api_clear_staged(
     clear_staged_contracts(product)
     dataset = get_dataset(force_refresh=True)
     return build_meta(dataset, cache_ttl_seconds=_cache.ttl_seconds)
+
+
+@router.post("/upload/staged/{product}/sync", response_model=UploadBatchResponse)
+def api_sync_staged_to_sheets(
+    product: ProductType,
+    _admin: str = Depends(_require_admin),
+) -> UploadBatchResponse:
+    """Đẩy ngay bản dữ liệu đã lọc trùng (staged CSV) lên Google Sheets (gid INT / FPL)."""
+    try:
+        res = sync_staged_to_sheets(settings=_settings, product=product)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"[Data {product}] Lỗi khi đồng bộ bản lọc trùng lên Google Sheets: {exc}",
+        ) from exc
+
+    dataset = get_dataset(force_refresh=True)
+    return UploadBatchResponse(
+        results=[UploadItemResult(**res)],
+        status=build_status(dataset, cache_ttl_seconds=_cache.ttl_seconds),
+    )
 
 
 @router.get("/stats/views", response_model=PageViewStatsResponse)

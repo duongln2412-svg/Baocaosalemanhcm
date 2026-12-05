@@ -473,6 +473,27 @@ function businessDashboard(initialAuth = {}) {
       }
     },
 
+    async syncStaged(product) {
+      this.uploading = true;
+      try {
+        const res = await fetch(`/api/upload/staged/${product}/sync`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `Không thể đồng bộ Data ${product} lên Google Sheets`);
+        }
+        if (data.results && data.results.length) {
+          this.uploadResults = data.results;
+        }
+        if (data.status) this.status = data.status;
+        await this.fetchDashboard();
+        this.showToast(`Đã đồng bộ Data ${product} trực tiếp lên Google Sheets!`);
+      } catch (err) {
+        this.showToast(err.message || 'Lỗi đồng bộ Google Sheets', 'error');
+      } finally {
+        this.uploading = false;
+      }
+    },
+
     async clearStaged(product) {
       try {
         const res = await fetch(`/api/upload/staged/${product}`, { method: 'DELETE' });

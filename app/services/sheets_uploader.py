@@ -374,6 +374,150 @@ def _has_service_account(settings: Settings) -> bool:
     return Path(settings.google_service_account_file).exists()
 
 
+def _has_apps_script(settings: Settings) -> bool:
+    return bool((settings.google_apps_script_url or "").strip())
+
+
+def _sync_rows_via_apps_script(
+    settings: Settings,
+    target_gid: str,
+    out_values: List[List[str]],
+    chunk_size: int = 1500,
+) -> Dict[str, Any]:
+    """Đồng bộ toàn bộ bảng lên Google Sheets thông qua Google Apps Script Web App (chia lô)."""
+    url = (settings.google_apps_script_url or "").strip()
+    if not url:
+        raise ValueError("Chưa cấu hình GOOGLE_APPS_SCRIPT_URL.")
+    if not out_values:
+        raise ValueError("Không có dữ liệu để đồng bộ lên Google Sheets.")
+
+    secret = (settings.google_apps_script_secret or "").strip()
+    total_written = 0
+    sheet_name = ""
+
+    with httpx.Client(follow_redirects=True, timeout=90.0) as client:
+        for start in range(0, len(out_values), chunk_size):
+            chunk = out_values[start : start + chunk_size]
+            mode = "replace" if start == 0 else "append"
+            payload = {
+                "gid": str(target_gid),
+                "mode": mode,
+                "start_row": start + 1,
+                "rows": chunk,
+                "secret": secret,
+            }
+            resp = client.post(
+                url,
+                json=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            resp.raise_for_status()
+            try:
+                data = resp.json()
+            except Exception as exc:
+                snippet = resp.text[:200].replace("\n", " ")
+                raise RuntimeError(
+                    f"Apps Script trả về dữ liệu không phải JSON (hãy kiểm tra quyền 'Anyone' khi Deploy): {snippet}"
+                ) from exc
+
+            if not isinstance(data, dict) or not data.get("ok"):
+                err_msg = data.get("error") if isinstance(data, dict) else str(data)
+                raise RuntimeError(f"Apps Script báo lỗi đồng bộ gid={target_gid}: {err_msg}")
+
+            total_written += int(data.get("written_rows", len(chunk)))
+            sheet_name = str(data.get("sheet_name") or sheet_name)
+
+    return {
+        "written_rows": total_written,
+        "sheet_name": sheet_name,
+    }
+
+
+def _write_df_to_google_sheets(
+    settings: Settings,
+    target_gid: str,
+    merged_df: pd.DataFrame,
+    existing_ws: Any = None,
+) -> Tuple[bool, str, Optional[str]]:
+    """Ghi DataFrame đã lọc trùng lên Google Sheets qua Service Account hoặc Apps Script Webhook.
+
+    Trả về (synced_to_sheets, storage, error_message).
+    """
+    out_headers = _restore_original_headers(list(merged_df.columns))
+    out_values = [out_headers] + [
+        [_format_cell_value(v) for v in row]
+        for row in merged_df.values.tolist()
+    ]
+
+    last_error: Optional[str] = None
+
+    # Cách 1: Google Service Account (nếu có)
+    if existing_ws is not None or _has_service_account(settings):
+        try:
+            ws = existing_ws or _open_gspread_worksheet(settings, target_gid)
+            ws.clear()
+            ws.resize(rows=max(len(out_values), 1), cols=max(len(out_headers), 1))
+            batch_size = 2000
+            for start in range(0, len(out_values), batch_size):
+                chunk = out_values[start : start + batch_size]
+                ws.update(
+                    range_name=f"A{start + 1}",
+                    values=chunk,
+                    value_input_option="USER_ENTERED",
+                )
+            return True, "google_sheets", None
+        except Exception as exc:
+            last_error = str(exc)
+
+    # Cách 2: Google Apps Script Web App (không cần Google Cloud Service Account)
+    if _has_apps_script(settings):
+        try:
+            _sync_rows_via_apps_script(settings, target_gid, out_values)
+            return True, "google_sheets_apps_script", None
+        except Exception as exc:
+            last_error = str(exc)
+
+    return False, "local_staged", last_error
+
+
+def sync_staged_to_sheets(settings: Settings, product: ProductType) -> Dict[str, Any]:
+    """Đẩy ngay bản dữ liệu đã lọc trùng (staged CSV) lên Google Sheets (gid INT / FPL)."""
+    target_gid = settings.gid_sales_int if product == "INT" else settings.gid_sales_fpl
+    staged_df = load_staged_raw_df(product)
+    if staged_df is None or staged_df.empty:
+        raise ValueError(f"Hiện không có dữ liệu tạm (staged) nào cho Data {product} cần đồng bộ.")
+
+    synced, storage, err = _write_df_to_google_sheets(settings, target_gid, staged_df)
+    total_rows = int(len(staged_df))
+    if not synced:
+        if not _has_service_account(settings) and not _has_apps_script(settings):
+            raise PermissionError(
+                "Google Sheets không cho phép ghi ẩn danh dù đã mở quyền link Editor. "
+                "Vui lòng cài Google Apps Script Web App (scripts/google_apps_script_sync.gs -> biến GOOGLE_APPS_SCRIPT_URL) "
+                "hoặc cung cấp file khóa Google Service Account (credentials/service_account.json)."
+            )
+        raise RuntimeError(f"Không thể đồng bộ lên Google Sheets (gid={target_gid}): {err}")
+
+    clear_staged_contracts(product)
+    return {
+        "product": product,
+        "target_gid": target_gid,
+        "filename": f"staged_{product.lower()}.csv",
+        "synced_to_sheets": True,
+        "storage": storage,
+        "message": (
+            f"Đã đồng bộ thành công toàn bộ {total_rows} HĐ đã lọc trùng của Data {product} "
+            f"lên Google Sheets (gid={target_gid})."
+        ),
+        "uploaded_rows": total_rows,
+        "uploaded_unique": total_rows,
+        "internal_duplicates_removed": 0,
+        "updated_existing": 0,
+        "newly_added": 0,
+        "total_after_merge": total_rows,
+    }
+
+
 def _open_gspread_worksheet(settings: Settings, gid: str) -> Any:
     """Mở worksheet Google Sheets với quyền đọc/ghi bằng Service Account."""
     import gspread
@@ -469,48 +613,37 @@ def sync_contracts_upload(
     # 2. Gộp & lọc trùng giữ chi tiết dữ liệu mới nhất
     merged_df, stats = merge_and_deduplicate_contracts(existing_df, uploaded_df)
 
-    # 3. Đồng bộ ghi ngược lên Google Sheets nếu có Service Account với quyền Editor
-    synced_to_sheets = False
-    storage = "local_staged"
-    message = ""
+    # 3. Đồng bộ ghi ngược lên Google Sheets (Service Account hoặc Apps Script Web App)
+    synced_to_sheets, storage, write_err = _write_df_to_google_sheets(
+        settings=settings,
+        target_gid=target_gid,
+        merged_df=merged_df,
+        existing_ws=ws,
+    )
+    if write_err:
+        sheets_write_error = write_err
 
-    if ws is not None:
-        try:
-            out_headers = _restore_original_headers(list(merged_df.columns))
-            out_values = [out_headers] + [
-                [_format_cell_value(v) for v in row]
-                for row in merged_df.values.tolist()
-            ]
-            ws.clear()
-            ws.resize(rows=max(len(out_values), 1), cols=max(len(out_headers), 1))
-            # Ghi theo từng lô 2.000 dòng để tránh vượt giới hạn kích thước request của Google Sheets API
-            batch_size = 2000
-            for start in range(0, len(out_values), batch_size):
-                chunk = out_values[start : start + batch_size]
-                ws.update(
-                    range_name=f"A{start + 1}",
-                    values=chunk,
-                    value_input_option="USER_ENTERED",
-                )
-            synced_to_sheets = True
-            storage = "google_sheets"
-            clear_staged_contracts(product)
-            message = (
-                f"Đã đồng bộ trực tiếp lên Google Sheets (gid={target_gid}): "
-                f"thêm mới {stats['newly_added']} HĐ, cập nhật {stats['updated_existing']} HĐ trùng (giữ bản mới nhất), "
-                f"lọc {stats['internal_duplicates_removed']} dòng trùng trong file. "
-                f"Tổng sau đồng bộ: {stats['total_after_merge']} HĐ."
-            )
-        except Exception as exc:
-            sheets_write_error = str(exc)
-
-    if not synced_to_sheets:
-        _save_staged_csv(product, merged_df)
-        reason = (
-            "Chưa có file khóa Google Service Account (credentials/service_account.json) có quyền Người chỉnh sửa (Editor)."
-            if not _has_service_account(settings)
-            else f"Không ghi trực tiếp được lên Google Sheets ({sheets_write_error}). Hãy kiểm tra quyền Người chỉnh sửa (Editor) cho Service Account."
+    if synced_to_sheets:
+        clear_staged_contracts(product)
+        message = (
+            f"Đã đồng bộ trực tiếp lên Google Sheets (gid={target_gid}): "
+            f"thêm mới {stats['newly_added']} HĐ, cập nhật {stats['updated_existing']} HĐ trùng (giữ bản mới nhất), "
+            f"lọc {stats['internal_duplicates_removed']} dòng trùng trong file. "
+            f"Tổng sau đồng bộ: {stats['total_after_merge']} HĐ."
         )
+    else:
+        _save_staged_csv(product, merged_df)
+        if not _has_service_account(settings) and not _has_apps_script(settings):
+            reason = (
+                "Google Sheets không cho ghi ẩn danh dù đã mở link Editor. "
+                "Cần cấu hình GOOGLE_APPS_SCRIPT_URL (cài 30 giây từ scripts/google_apps_script_sync.gs) "
+                "hoặc file khóa Google Service Account (credentials/service_account.json)."
+            )
+        else:
+            reason = (
+                f"Không ghi trực tiếp được lên Google Sheets ({sheets_write_error}). "
+                "Hãy kiểm tra lại cấu hình GOOGLE_APPS_SCRIPT_URL hoặc quyền Editor của Service Account."
+            )
         message = (
             f"Đã lọc trùng và cập nhật ngay lên Dashboard (thêm mới {stats['newly_added']} HĐ, "
             f"cập nhật {stats['updated_existing']} HĐ trùng, tổng {stats['total_after_merge']} HĐ). "

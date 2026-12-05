@@ -702,3 +702,92 @@ def test_page_view_tracking_and_api(tmp_path, monkeypatch) -> None:
     assert home.status_code == 200
     assert "Số lượt đang xem" in home.text
     assert "Số lượt đã xem" in home.text
+
+
+def test_apps_script_webhook_sync_and_staged_push(tmp_path, monkeypatch) -> None:
+    """Kiểm tra đồng bộ nhiều lô (replace + append) qua Google Apps Script Web App và API đẩy bản staged."""
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import app
+    from app.routers import api as api_router
+    from app.services import sheets_uploader
+    from app.services.sheets_loader import GoogleSheetsLoader
+
+    monkeypatch.setattr(sheets_uploader, "STAGED_DIR", tmp_path)
+
+    sent_payloads: list[dict] = []
+
+    class FakeResp:
+        def __init__(self, written_rows: int, gid: str) -> None:
+            self._data = {"ok": True, "gid": gid, "sheet_name": "Data INT", "written_rows": written_rows}
+            self.text = str(self._data)
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return self._data
+
+    class FakeHttpxClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args) -> None:
+            return None
+
+        def post(self, url: str, json: dict, headers: dict):
+            sent_payloads.append({"url": url, "json": json})
+            return FakeResp(len(json["rows"]), json["gid"])
+
+    monkeypatch.setattr(sheets_uploader.httpx, "Client", FakeHttpxClient)
+
+    settings = Settings(
+        data_source_mode="demo",
+        google_service_account_file=str(tmp_path / "missing.json"),
+        google_apps_script_url="https://script.google.com/macros/s/fake-deploy/exec",
+        google_apps_script_secret="my-secret",
+        admin_username="admin",
+        admin_password="SecretTestPassword!",
+        session_secret="test-secret-key",
+    )
+
+    # 1. Kiểm tra chia lô replace -> append
+    rows = [["STT", "Hợp đồng"]] + [[str(i), f"SGA{i:04d}"] for i in range(1, 6)]
+    res = sheets_uploader._sync_rows_via_apps_script(settings, "1845055220", rows, chunk_size=3)
+    assert res["written_rows"] == 6
+    assert len(sent_payloads) == 2
+    assert sent_payloads[0]["json"]["mode"] == "replace"
+    assert sent_payloads[0]["json"]["start_row"] == 1
+    assert sent_payloads[0]["json"]["secret"] == "my-secret"
+    assert sent_payloads[1]["json"]["mode"] == "append"
+    assert sent_payloads[1]["json"]["start_row"] == 4
+
+    # 2. Kiểm tra API POST /api/upload/staged/INT/sync
+    staged_file = tmp_path / "staged_int.csv"
+    staged_file.write_text(
+        "STT,CN Quản lý,CN Bán,Phòng kinh doanh,Hợp đồng,Tình trạng,Ngày tạo HĐ\n"
+        "1,HCM_01,HCM_01,Phòng kinh doanh 1,SGA9001,Bình thường,12/5/2026\n",
+        encoding="utf-8-sig",
+    )
+
+    monkeypatch.setattr(api_router, "_settings", settings)
+    monkeypatch.setattr(api_router, "_loader", GoogleSheetsLoader(settings))
+    api_router._cache.invalidate()
+
+    client = TestClient(app)
+    # Chưa đăng nhập Admin -> 403
+    assert client.post("/api/upload/staged/INT/sync").status_code == 403
+
+    # Đăng nhập Admin -> đẩy staged lên Apps Script thành công & tự xóa file tạm
+    assert client.post("/api/auth/login", json={"username": "admin", "password": "SecretTestPassword!"}).status_code == 200
+    sync_resp = client.post("/api/upload/staged/INT/sync")
+    assert sync_resp.status_code == 200
+    body = sync_resp.json()
+    assert body["results"][0]["synced_to_sheets"] is True
+    assert body["results"][0]["target_gid"] == "1845055220"
+    assert body["results"][0]["storage"] == "google_sheets_apps_script"
+    assert not staged_file.exists()
