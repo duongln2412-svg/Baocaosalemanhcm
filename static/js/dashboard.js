@@ -885,6 +885,35 @@ function businessDashboard(initialAuth = {}) {
       if (!ctx || !this.chartsData.top_salemen_bar) return;
       this.destroyChart('topSalemen');
       const d = this.chartsData.top_salemen_bar;
+      const pttbValues = Array.from(d.pttb || []).map((v) => Number(v || 0));
+
+      // Plugin vẽ trực tiếp số Tổng PTTB ở đầu cột xanh đậm của từng Saleman
+      const pttbValueLabelPlugin = {
+        id: 'topSalemenPttbLabels',
+        afterDatasetsDraw(chart) {
+          const meta = chart.getDatasetMeta(0);
+          if (!meta || meta.hidden) return;
+          const { ctx: c } = chart;
+          c.save();
+          c.font = '700 11px "Be Vietnam Pro", system-ui, sans-serif';
+          c.textAlign = 'left';
+          c.textBaseline = 'middle';
+          meta.data.forEach((bar, idx) => {
+            const val = pttbValues[idx];
+            if (val === undefined || val === null) return;
+            const text = `${val.toLocaleString('vi-VN')} HĐ`;
+            const x = bar.x + 6;
+            const y = bar.y;
+            c.lineWidth = 3;
+            c.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+            c.strokeText(text, x, y);
+            c.fillStyle = '#0F2A5F';
+            c.fillText(text, x, y);
+          });
+          c.restore();
+        },
+      };
+
       _chartInstances.topSalemen = new Chart(ctx, {
         type: 'bar',
         data: {
@@ -892,7 +921,7 @@ function businessDashboard(initialAuth = {}) {
           datasets: [
             {
               label: 'Tổng PTTB',
-              data: Array.from(d.pttb || []),
+              data: pttbValues,
               backgroundColor: 'rgba(15, 42, 95, 0.88)',
               borderRadius: 6,
             },
@@ -912,13 +941,15 @@ function businessDashboard(initialAuth = {}) {
             },
           ],
         },
+        plugins: [pttbValueLabelPlugin],
         options: {
           indexAxis: 'y',
           responsive: true,
           maintainAspectRatio: false,
+          layout: { padding: { right: 52 } },
           plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
           scales: {
-            x: { beginAtZero: true, grid: { color: '#f1f5f9' } },
+            x: { beginAtZero: true, grace: '8%', grid: { color: '#f1f5f9' } },
             y: { grid: { display: false }, ticks: { font: { size: 11 } } },
           },
         },
