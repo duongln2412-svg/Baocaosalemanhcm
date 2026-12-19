@@ -21,7 +21,7 @@ function businessDashboard(initialAuth = {}) {
     loginForm: { username: 'admin', password: '' },
 
     // Điều hướng & UI state
-    activeTab: 'pkd',
+    activeTab: 'cn2026',
     sidebarOpen: false,
     salemanMenuExpanded: true,
     branchDropdownOpen: false,
