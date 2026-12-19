@@ -238,27 +238,42 @@
   </template>
 
   <!-- ====================================================================
-       TABLE 5: BIỂU ĐỒ PTTB GROSS INTERNET CNQL, GROSS FPT PLAY THEO HĐ CNQL, CAMERA (THIẾT BỊ) CNQL
+       TABLE 5: BIỂU ĐỒ LINE PTTB GROSS INTERNET CNQL, GROSS FPT PLAY THEO HĐ CNQL, CAMERA (THIẾT BỊ) CNQL
        ==================================================================== -->
   <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
     <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
       <div>
         <div class="flex flex-wrap items-center gap-2">
           <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white">5</span>
-          <h2 class="text-base font-bold text-brand-900">Biểu đồ PTTB Gross Internet CNQL, Gross FPT Play theo Hợp đồng CNQL, Camera (thiết bị) CNQL</h2>
+          <h2 class="text-base font-bold text-brand-900">Biểu đồ xu hướng PTTB theo tháng (CNQL)</h2>
+          <span
+            class="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-800"
+            x-text="cn2026Data.table5_chart?.ytd_month ? ('T1 – T' + cn2026Data.table5_chart.ytd_month) : '2026'"
+          ></span>
         </div>
-        <p class="mt-0.5 text-xs text-slate-500">Dữ liệu PTTB theo CNQL (sheet gid=102241602) theo từng Chi nhánh — hiển thị giá trị trực tiếp trên biểu đồ.</p>
+        <p class="mt-0.5 text-xs text-slate-500">
+          3 đường line: Gross Internet CNQL, Gross FPT Play theo Hợp đồng CNQL, Camera (thiết bị) CNQL (sheet gid=102241602) —
+          Phạm vi đang xem: <strong class="text-brand-900" x-text="getCnqlMonthlySeries().scopeLabel"></strong>
+        </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-          <template x-for="p in (cn2026Data.table5_chart?.periods || ['Y2026'])" :key="'p_' + p">
+          <button
+            type="button"
+            @click="setCn2026ChartBranch('ALL')"
+            :class="cn2026ChartBranch === 'ALL' ? 'bg-brand-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-brand-900'"
+            class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
+          >
+            Tất cả (HCM)
+          </button>
+          <template x-for="b in getCnqlBranchOptions()" :key="'c5_br_' + b.branch_code">
             <button
               type="button"
-              @click="setCn2026ChartPeriod(p)"
-              :class="cn2026ChartPeriod === p ? 'bg-brand-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-brand-900'"
+              @click="setCn2026ChartBranch(b.branch_code)"
+              :class="cn2026ChartBranch === b.branch_code ? 'bg-brand-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-brand-900'"
               class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
-              x-text="p === 'Y2026' ? ('Lũy kế T1–T' + (cn2026Data.table5_chart?.ytd_month || 11)) : p"
+              x-text="b.branch_display"
             ></button>
           </template>
         </div>
@@ -273,42 +288,54 @@
     </div>
 
     <div class="p-5 space-y-5">
-      <div class="relative h-[480px] sm:h-[540px] w-full">
+      <div class="relative h-[380px] sm:h-[440px] w-full">
         <canvas id="chartCnql2026"></canvas>
       </div>
 
-      <!-- Bảng số liệu đối chiếu chi tiết bên dưới biểu đồ -->
+      <!-- Bảng số liệu đối chiếu từng tháng của phạm vi đang chọn -->
       <div class="overflow-x-auto rounded-xl border border-slate-200">
         <table class="report-table text-xs">
           <thead>
             <tr>
-              <th class="px-3 py-2.5 text-left">Chi nhánh</th>
-              <th class="px-3 py-2.5 text-left">Mã CN</th>
-              <th class="px-3 py-2.5 text-right">Gross Internet CNQL</th>
-              <th class="px-3 py-2.5 text-right">Gross FPT Play theo HĐ CNQL</th>
-              <th class="px-3 py-2.5 text-right">Camera (thiết bị) CNQL</th>
+              <th class="sticky-col-1 min-w-[210px] px-3 py-2.5 text-left">Chỉ tiêu PTTB (CNQL)</th>
+              <template x-for="mk in getCnqlMonthlySeries().months" :key="'c5_mhead_' + mk">
+                <th class="px-3 py-2.5 text-right whitespace-nowrap" x-text="'Tháng ' + mk.slice(1)"></th>
+              </template>
+              <th class="px-3 py-2.5 text-right whitespace-nowrap">Lũy kế</th>
             </tr>
           </thead>
           <tbody>
-            <template x-for="row in (cn2026Data.table5_chart?.rows || [])" :key="'c5_row_' + row.branch_code">
-              <tr>
-                <td class="px-3 py-2 font-bold text-brand-900" x-text="row.branch_display"></td>
-                <td class="px-3 py-2 text-slate-500" x-text="row.branch_code"></td>
-                <td class="px-3 py-2 text-right font-bold text-brand-900" x-text="fmtInt(getCnqlCellValue(row, 'gross_internet'))"></td>
-                <td class="px-3 py-2 text-right font-bold text-sky-700" x-text="fmtInt(getCnqlCellValue(row, 'gross_fpt_play'))"></td>
-                <td class="px-3 py-2 text-right font-bold text-accent-700" x-text="fmtInt(getCnqlCellValue(row, 'camera'))"></td>
-              </tr>
-            </template>
-          </tbody>
-          <tfoot x-show="cn2026Data.table5_chart?.rows?.length">
             <tr>
-              <td class="px-3 py-2.5 font-extrabold text-brand-900">HCM</td>
-              <td class="px-3 py-2.5 text-brand-700 font-semibold">TỔNG HCM</td>
-              <td class="px-3 py-2.5 text-right font-extrabold text-brand-900" x-text="fmtInt(getCnqlPeriodTotal('gross_internet'))"></td>
-              <td class="px-3 py-2.5 text-right font-extrabold text-sky-700" x-text="fmtInt(getCnqlPeriodTotal('gross_fpt_play'))"></td>
-              <td class="px-3 py-2.5 text-right font-extrabold text-accent-700" x-text="fmtInt(getCnqlPeriodTotal('camera'))"></td>
+              <td class="sticky-col-1 px-3 py-2 font-bold text-brand-900 whitespace-nowrap">
+                <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-full bg-[#0F2A5F]"></span>
+                Gross Internet CNQL
+              </td>
+              <template x-for="(val, idx) in getCnqlMonthlySeries().gross_internet" :key="'c5_int_' + idx">
+                <td class="px-3 py-2 text-right font-semibold text-brand-900 whitespace-nowrap" x-text="fmtInt(val)"></td>
+              </template>
+              <td class="px-3 py-2 text-right font-extrabold text-brand-900 whitespace-nowrap" x-text="fmtInt(getCnqlMonthlySeries().totals.gross_internet)"></td>
             </tr>
-          </tfoot>
+            <tr>
+              <td class="sticky-col-1 px-3 py-2 font-bold text-sky-700 whitespace-nowrap">
+                <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-full bg-[#0284C7]"></span>
+                Gross FPT Play theo HĐ CNQL
+              </td>
+              <template x-for="(val, idx) in getCnqlMonthlySeries().gross_fpt_play" :key="'c5_fpl_' + idx">
+                <td class="px-3 py-2 text-right font-semibold text-sky-700 whitespace-nowrap" x-text="fmtInt(val)"></td>
+              </template>
+              <td class="px-3 py-2 text-right font-extrabold text-sky-700 whitespace-nowrap" x-text="fmtInt(getCnqlMonthlySeries().totals.gross_fpt_play)"></td>
+            </tr>
+            <tr>
+              <td class="sticky-col-1 px-3 py-2 font-bold text-accent-700 whitespace-nowrap">
+                <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-full bg-[#EA580C]"></span>
+                Camera (thiết bị) CNQL
+              </td>
+              <template x-for="(val, idx) in getCnqlMonthlySeries().camera" :key="'c5_cam_' + idx">
+                <td class="px-3 py-2 text-right font-semibold text-accent-700 whitespace-nowrap" x-text="fmtInt(val)"></td>
+              </template>
+              <td class="px-3 py-2 text-right font-extrabold text-accent-700 whitespace-nowrap" x-text="fmtInt(getCnqlMonthlySeries().totals.camera)"></td>
+            </tr>
+          </tbody>
         </table>
       </div>
     </div>

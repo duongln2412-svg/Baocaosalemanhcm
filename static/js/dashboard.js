@@ -108,7 +108,7 @@ function businessDashboard(initialAuth = {}) {
     pkdTables: {},
     salemanTables: {},
     cn2026Data: {},
-    cn2026ChartPeriod: 'Y2026',
+    cn2026ChartBranch: 'ALL',
     cn2026TablesMeta: [
       {
         stateId: 'cn1',
@@ -301,9 +301,9 @@ function businessDashboard(initialAuth = {}) {
         this.pkdTables = data.pkd_tables || {};
         this.salemanTables = data.saleman_tables || {};
         this.cn2026Data = data.cn2026 || {};
-        const validPeriods = this.cn2026Data?.table5_chart?.periods || ['Y2026'];
-        if (!validPeriods.includes(this.cn2026ChartPeriod)) {
-          this.cn2026ChartPeriod = 'Y2026';
+        const validBranchCodes = (this.cn2026Data?.table5_chart?.rows || []).map((r) => r.branch_code);
+        if (this.cn2026ChartBranch !== 'ALL' && !validBranchCodes.includes(this.cn2026ChartBranch)) {
+          this.cn2026ChartBranch = 'ALL';
         }
         this.chartsData = data.charts || {};
         this.status = data.status || this.status;
@@ -1012,25 +1012,76 @@ function businessDashboard(initialAuth = {}) {
       });
     },
 
-    setCn2026ChartPeriod(period) {
-      this.cn2026ChartPeriod = period || 'Y2026';
+    setCn2026ChartBranch(branchCode) {
+      this.cn2026ChartBranch = branchCode || 'ALL';
       this.$nextTick(() => this.renderCnqlChart());
     },
 
-    getCnqlCellValue(row, metric) {
-      if (!row) return 0;
-      const p = this.cn2026ChartPeriod || 'Y2026';
-      if (p === 'Y2026') {
-        if (metric === 'gross_internet') return Number(row.ytd_gross_internet || 0);
-        if (metric === 'gross_fpt_play') return Number(row.ytd_gross_fpt_play || 0);
-        return Number(row.ytd_camera || 0);
-      }
-      return Number(row.by_month?.[p]?.[metric] || 0);
+    getCnqlBranchOptions() {
+      const rows = this.cn2026Data?.table5_chart?.rows || [];
+      return [...rows].sort((a, b) =>
+        String(a.branch_display || a.branch_code).localeCompare(
+          String(b.branch_display || b.branch_code),
+          'vi',
+          { numeric: true }
+        )
+      );
     },
 
-    getCnqlPeriodTotal(metric) {
-      const rows = this.cn2026Data?.table5_chart?.rows || [];
-      return rows.reduce((sum, r) => sum + this.getCnqlCellValue(r, metric), 0);
+    getCnqlMonthlySeries() {
+      const chartData = this.cn2026Data?.table5_chart;
+      if (!chartData) {
+        return {
+          months: [],
+          gross_internet: [],
+          gross_fpt_play: [],
+          camera: [],
+          totals: { gross_internet: 0, gross_fpt_play: 0, camera: 0 },
+          scopeLabel: 'Tất cả chi nhánh (HCM)',
+        };
+      }
+      const ytdMonth = Number(chartData.ytd_month || 0);
+      const months = [];
+      for (let m = 1; m <= ytdMonth; m++) {
+        months.push('T' + m);
+      }
+      const rows = chartData.rows || [];
+      const branchKey = this.cn2026ChartBranch || 'ALL';
+      const selectedRow = branchKey === 'ALL' ? null : rows.find((r) => r.branch_code === branchKey);
+      const sourceRows = selectedRow ? [selectedRow] : rows;
+
+      const gross_internet = [];
+      const gross_fpt_play = [];
+      const camera = [];
+      months.forEach((mk) => {
+        let si = 0;
+        let sf = 0;
+        let sc = 0;
+        sourceRows.forEach((r) => {
+          si += Number(r.by_month?.[mk]?.gross_internet || 0);
+          sf += Number(r.by_month?.[mk]?.gross_fpt_play || 0);
+          sc += Number(r.by_month?.[mk]?.camera || 0);
+        });
+        gross_internet.push(si);
+        gross_fpt_play.push(sf);
+        camera.push(sc);
+      });
+
+      const sumArr = (arr) => arr.reduce((a, b) => a + b, 0);
+      return {
+        months,
+        gross_internet,
+        gross_fpt_play,
+        camera,
+        totals: {
+          gross_internet: sumArr(gross_internet),
+          gross_fpt_play: sumArr(gross_fpt_play),
+          camera: sumArr(camera),
+        },
+        scopeLabel: selectedRow
+          ? `${selectedRow.branch_display} (${selectedRow.branch_code})`
+          : 'Tất cả chi nhánh (HCM)',
+      };
     },
 
     renderCnqlChart() {
@@ -1039,82 +1090,118 @@ function businessDashboard(initialAuth = {}) {
       if (!ctx || !chartData) return;
       this.destroyChart('cnql2026');
 
-      const period = this.cn2026ChartPeriod || 'Y2026';
-      const s = chartData.series_by_period?.[period] || chartData.series_by_period?.Y2026 || {};
-      const labels = Array.from(chartData.labels || []);
-      const intValues = Array.from(s.gross_internet || []).map((v) => Number(v || 0));
-      const fplValues = Array.from(s.gross_fpt_play || []).map((v) => Number(v || 0));
-      const camValues = Array.from(s.camera || []).map((v) => Number(v || 0));
+      const series = this.getCnqlMonthlySeries();
+      const labels = series.months.map((m) => 'Tháng ' + m.slice(1));
+      const intValues = series.gross_internet;
+      const fplValues = series.gross_fpt_play;
+      const camValues = series.camera;
 
-      const cnqlValueLabelPlugin = {
-        id: 'cnqlValueLabels',
+      // Plugin vẽ giá trị trực tiếp tại từng điểm theo tháng, tự né đè chữ khi 2 đường gần nhau
+      const cnqlLineValueLabelPlugin = {
+        id: 'cnqlLineValueLabels',
         afterDatasetsDraw(chart) {
-          const { ctx: c } = chart;
+          const { ctx: c, chartArea } = chart;
           const colors = ['#0F2A5F', '#0369A1', '#C2410C'];
           c.save();
           c.font = '700 10px "Be Vietnam Pro", system-ui, sans-serif';
-          c.textAlign = 'left';
+          c.textAlign = 'center';
           c.textBaseline = 'middle';
-          chart.data.datasets.forEach((ds, dsIdx) => {
-            const meta = chart.getDatasetMeta(dsIdx);
-            if (!meta || meta.hidden) return;
-            const vals = ds.data || [];
-            meta.data.forEach((bar, idx) => {
-              const val = vals[idx];
-              if (val === undefined || val === null) return;
-              const text = Number(val).toLocaleString('vi-VN');
-              const x = bar.x + 5;
-              const y = bar.y;
-              c.lineWidth = 3;
-              c.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-              c.strokeText(text, x, y);
-              c.fillStyle = colors[dsIdx] || '#0F2A5F';
-              c.fillText(text, x, y);
+
+          const pointCount = chart.data.labels?.length || 0;
+          for (let idx = 0; idx < pointCount; idx++) {
+            const items = [];
+            chart.data.datasets.forEach((ds, dsIdx) => {
+              const meta = chart.getDatasetMeta(dsIdx);
+              if (!meta || meta.hidden) return;
+              const pt = meta.data[idx];
+              const val = ds.data?.[idx];
+              if (!pt || val === undefined || val === null) return;
+              items.push({
+                color: colors[dsIdx] || '#0F2A5F',
+                text: Number(val).toLocaleString('vi-VN'),
+                x: pt.x,
+                yPoint: pt.y,
+                yText: pt.y - 11,
+              });
             });
-          });
+
+            items.sort((a, b) => a.yPoint - b.yPoint);
+            for (let i = 1; i < items.length; i++) {
+              if (items[i].yText - items[i - 1].yText < 14) {
+                items[i].yText = Math.max(items[i].yPoint + 12, items[i - 1].yText + 14);
+              }
+            }
+
+            items.forEach((item) => {
+              const yClamped = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, item.yText));
+              c.lineWidth = 3.5;
+              c.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+              c.strokeText(item.text, item.x, yClamped);
+              c.fillStyle = item.color;
+              c.fillText(item.text, item.x, yClamped);
+            });
+          }
           c.restore();
         },
       };
 
       _chartInstances.cnql2026 = new Chart(ctx, {
-        type: 'bar',
+        type: 'line',
         data: {
           labels,
           datasets: [
             {
               label: 'Gross Internet CNQL',
               data: intValues,
-              backgroundColor: 'rgba(15, 42, 95, 0.88)',
-              borderRadius: 4,
-              barPercentage: 0.85,
-              categoryPercentage: 0.8,
+              borderColor: '#0F2A5F',
+              backgroundColor: 'rgba(15, 42, 95, 0.08)',
+              fill: true,
+              tension: 0.25,
+              borderWidth: 2.5,
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
+              pointBackgroundColor: '#0F2A5F',
+              pointBorderColor: '#FFFFFF',
+              pointBorderWidth: 1.5,
             },
             {
               label: 'Gross FPT Play theo HĐ CNQL',
               data: fplValues,
-              backgroundColor: 'rgba(2, 132, 199, 0.85)',
-              borderRadius: 4,
-              barPercentage: 0.85,
-              categoryPercentage: 0.8,
+              borderColor: '#0284C7',
+              backgroundColor: 'rgba(2, 132, 199, 0.08)',
+              fill: false,
+              tension: 0.25,
+              borderWidth: 2.5,
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
+              pointBackgroundColor: '#0284C7',
+              pointBorderColor: '#FFFFFF',
+              pointBorderWidth: 1.5,
             },
             {
               label: 'Camera (thiết bị) CNQL',
               data: camValues,
-              backgroundColor: 'rgba(249, 115, 22, 0.85)',
-              borderRadius: 4,
-              barPercentage: 0.85,
-              categoryPercentage: 0.8,
+              borderColor: '#EA580C',
+              backgroundColor: 'rgba(234, 88, 12, 0.08)',
+              fill: false,
+              tension: 0.25,
+              borderWidth: 2.5,
+              pointRadius: 4.5,
+              pointHoverRadius: 6.5,
+              pointBackgroundColor: '#EA580C',
+              pointBorderColor: '#FFFFFF',
+              pointBorderWidth: 1.5,
             },
           ],
         },
-        plugins: [cnqlValueLabelPlugin],
+        plugins: [cnqlLineValueLabelPlugin],
         options: {
-          indexAxis: 'y',
           responsive: true,
           maintainAspectRatio: false,
-          layout: { padding: { right: 56 } },
+          layout: { padding: { top: 26, right: 24, left: 10 } },
+          interaction: { mode: 'index', intersect: false },
           plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+            legend: { position: 'bottom', labels: { boxWidth: 14, usePointStyle: true, font: { size: 11 } } },
             tooltip: {
               callbacks: {
                 label: (item) => `${item.dataset.label}: ${Number(item.raw || 0).toLocaleString('vi-VN')}`,
@@ -1122,13 +1209,13 @@ function businessDashboard(initialAuth = {}) {
             },
           },
           scales: {
-            x: {
+            x: { grid: { color: '#f8fafc' }, ticks: { font: { size: 11, weight: '600' } } },
+            y: {
               beginAtZero: true,
-              grace: '10%',
+              grace: '14%',
               grid: { color: '#f1f5f9' },
               ticks: { callback: (v) => Number(v).toLocaleString('vi-VN') },
             },
-            y: { grid: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
           },
         },
       });
