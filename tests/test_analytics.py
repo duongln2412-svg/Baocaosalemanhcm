@@ -1028,6 +1028,21 @@ def test_cn2026_results_plan_ranking_and_cnql_chart():
             ("HCM-2", ["60", "60"] + ["-"] * 10 + ["120"]),
             ("HCM", ["110", "115"] + ["-"] * 10 + ["225"]),
         ]),
+        ("Gross FPT Play theo Hợp đồng (CN bán)", [
+            ("HCM-1", ["90", "100"] + ["-"] * 10 + ["190"]),
+            ("HCM-2", ["110", "110"] + ["-"] * 10 + ["220"]),
+            ("HCM", ["200", "210"] + ["-"] * 10 + ["410"]),
+        ]),
+        ("Rời mạng FPT Play theo Hợp đồng (CNQL)", [
+            ("HCM-1", ["30", "35"] + ["-"] * 10 + ["65"]),
+            ("HCM-2", ["55", "55"] + ["-"] * 10 + ["110"]),
+            ("HCM", ["85", "90"] + ["-"] * 10 + ["175"]),
+        ]),
+        ("Net FPT Play theo Hợp đồng (CN bán)", [
+            ("HCM-1", ["60", "65"] + ["-"] * 10 + ["125"]),
+            ("HCM-2", ["55", "55"] + ["-"] * 10 + ["110"]),
+            ("HCM", ["115", "120"] + ["-"] * 10 + ["235"]),
+        ]),
     ])
 
     # Mock sheet gid=476746333 (Kế hoạch đủ 12 tháng T1..T12)
@@ -1050,6 +1065,21 @@ def test_cn2026_results_plan_ranking_and_cnql_chart():
         ("Camera (thiết bị) theo CN bán", [
             ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 105 / 100 = 105.0%
             ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 120 / 100 = 120.0% -> Hạng 1
+            ("HCM", ["100"] * 12 + ["1,200"]),
+        ]),
+        ("Gross FPT Play theo Hợp đồng (CN bán)", [
+            ("HCM-1", ["100"] * 12 + ["1,200"]),  # YTD 190 / 200 = 95.0%
+            ("HCM-2", ["100"] * 12 + ["1,200"]),  # YTD 220 / 200 = 110.0% -> Hạng 1
+            ("HCM", ["200"] * 12 + ["2,400"]),
+        ]),
+        ("Rời mạng FPT Play theo Hợp đồng (CNQL)", [
+            ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 65 / 100 = 65.0% -> Hạng 1 (thấp nhất)
+            ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 110 / 100 = 110.0% -> Hạng 2
+            ("HCM", ["100"] * 12 + ["1,200"]),
+        ]),
+        ("Net FPT Play theo Hợp đồng (CN bán)", [
+            ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 125 / 100 = 125.0% -> Hạng 1
+            ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 110 / 100 = 110.0% -> Hạng 2
             ("HCM", ["100"] * 12 + ["1,200"]),
         ]),
     ])
@@ -1142,4 +1172,40 @@ def test_cn2026_results_plan_ranking_and_cnql_chart():
         "CN26_3_NetINT",
         "CN26_4_Camera",
         "CN26_5_PTTB_CNQL",
+    ]
+
+    # Kiểm tra sản phẩm FPL: chỉ có Bảng 1–3 (Gross/Rời mạng/Net FPT Play), bỏ Bảng 4–5
+    payload_fpl = build_dashboard_payload(
+        ds,
+        product="FPL",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 4),
+    )
+    cn_fpl = payload_fpl.cn2026
+    assert cn_fpl["product"] == "FPL"
+    assert cn_fpl["table4"] is None
+    assert cn_fpl["table5_chart"] is None
+
+    # Table 1 FPL: Gross FPT Play -> HCM-2 (110%) Hạng 1, HCM-1 (95%) Hạng 2
+    assert cn_fpl["table1"]["is_inverse"] is False
+    assert cn_fpl["table1"]["rows"][0]["branch_display"] == "HCM-2" and cn_fpl["table1"]["rows"][0]["rank"] == 1
+    assert cn_fpl["table1"]["rows"][0]["ytd_rate"] == 110.0
+    assert cn_fpl["table1"]["totals"]["ytd_actual"] == 410
+
+    # Table 2 FPL: Rời mạng FPT Play -> Đảo ngược: HCM-1 (65%) Hạng 1, HCM-2 (110%) Hạng 2
+    assert cn_fpl["table2"]["is_inverse"] is True
+    assert cn_fpl["table2"]["rows"][0]["branch_display"] == "HCM-1" and cn_fpl["table2"]["rows"][0]["rank"] == 1
+    assert cn_fpl["table2"]["rows"][0]["ytd_rate"] == 65.0
+
+    # Table 3 FPL: Net FPT Play -> HCM-1 (125%) Hạng 1, HCM-2 (110%) Hạng 2
+    assert cn_fpl["table3"]["is_inverse"] is False
+    assert cn_fpl["table3"]["rows"][0]["branch_display"] == "HCM-1" and cn_fpl["table3"]["rows"][0]["rank"] == 1
+    assert cn_fpl["table3"]["rows"][0]["ytd_rate"] == 125.0
+
+    xlsx_fpl = export_excel_bytes(payload_fpl, table_key="cn2026_all")
+    wb_fpl = openpyxl.load_workbook(io.BytesIO(xlsx_fpl))
+    assert wb_fpl.sheetnames == [
+        "CN26_1_GrossFPL",
+        "CN26_2_RoiMangFPL",
+        "CN26_3_NetFPL",
     ]

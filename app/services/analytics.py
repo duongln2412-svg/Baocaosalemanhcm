@@ -1267,7 +1267,7 @@ def build_dashboard_payload(
         pkd_tables=pkd_tables,
         saleman_tables=saleman_tables,
         charts=charts,
-        cn2026=build_cn2026_payload(dataset, selected_branches),
+        cn2026=build_cn2026_payload(dataset, selected_branches, product=product),
         status=build_status(dataset, cache_ttl_seconds=cache_ttl_seconds),
     )
 
@@ -1456,20 +1456,28 @@ def _build_single_cn2026_table(
 def build_cn2026_payload(
     dataset: LoadedDataset,
     selected_branches: Optional[List[str]] = None,
+    product: ProductType = "INT",
 ) -> Dict[str, Any]:
-    """Tổng hợp toàn bộ dữ liệu cho Tab Kết Quả CN 2026 (Bảng 1–4 và Biểu đồ CNQL Table 5)."""
+    """Tổng hợp toàn bộ dữ liệu cho Tab Kết Quả CN 2026 theo sản phẩm INT hoặc FPL."""
     results = dataset.cn_result_2026 or {}
     plans = dataset.cn_plan_2026 or {}
     cnql = dataset.cnql_pttb_2026 or {}
 
-    table_specs = [
-        ("table1", "Bảng 1 – Kết Quả Gross Internet (CN Bán)", "Gross Internet (CN bán)", False),
-        ("table2", "Bảng 2 – Kết Quả Rời mạng Internet (CNQL)", "Rời mạng Internet (CNQL)", True),
-        ("table3", "Bảng 3 – Kết Quả Net Internet (CN Bán)", "Net Internet (CN bán)", False),
-        ("table4", "Bảng 4 – Kết Quả Camera (thiết bị) theo CN bán", "Camera (thiết bị) theo CN bán", False),
-    ]
+    if str(product).upper() == "FPL":
+        table_specs = [
+            ("table1", "Bảng 1 – Kết Quả Gross FPT Play theo Hợp đồng (CN bán)", "Gross FPT Play theo Hợp đồng (CN bán)", False),
+            ("table2", "Bảng 2 – Kết Quả Rời mạng FPT Play theo Hợp đồng (CNQL)", "Rời mạng FPT Play theo Hợp đồng (CNQL)", True),
+            ("table3", "Bảng 3 – Kết Quả Net FPT Play theo Hợp đồng (CN bán)", "Net FPT Play theo Hợp đồng (CN bán)", False),
+        ]
+    else:
+        table_specs = [
+            ("table1", "Bảng 1 – Kết Quả Gross Internet (CN Bán)", "Gross Internet (CN bán)", False),
+            ("table2", "Bảng 2 – Kết Quả Rời mạng Internet (CNQL)", "Rời mạng Internet (CNQL)", True),
+            ("table3", "Bảng 3 – Kết Quả Net Internet (CN Bán)", "Net Internet (CN bán)", False),
+            ("table4", "Bảng 4 – Kết Quả Camera (thiết bị) theo CN bán", "Camera (thiết bị) theo CN bán", False),
+        ]
 
-    payload: Dict[str, Any] = {}
+    payload: Dict[str, Any] = {"product": str(product).upper()}
     max_ytd_month = 0
     for key, title, sec_name, is_inverse in table_specs:
         sec_key = normalize_key(sec_name)
@@ -1483,6 +1491,12 @@ def build_cn2026_payload(
         )
         max_ytd_month = max(max_ytd_month, int(tbl.get("ytd_month") or 0))
         payload[key] = tbl
+
+    payload["ytd_month"] = max_ytd_month
+    if str(product).upper() == "FPL":
+        payload["table4"] = None
+        payload["table5_chart"] = None
+        return payload
 
     # Table 5: Biểu đồ PTTB theo CNQL (sheet gid=102241602)
     sec_int = cnql.get(normalize_key("Gross Internet CNQL")) or {}

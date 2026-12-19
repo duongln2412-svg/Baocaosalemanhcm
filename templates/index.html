@@ -32,7 +32,6 @@
                 x-text="activeTab === 'pkd' ? 'Tổng hợp Phòng Kinh Doanh' : (activeTab === 'saleman' ? 'Chi tiết Saleman' : 'Kết Quả CN 2026')"
               ></h1>
               <span
-                x-show="activeTab !== 'cn2026'"
                 :class="filters.product === 'INT' ? 'bg-brand-100 text-brand-800' : 'bg-accent-100 text-accent-700'"
                 class="rounded-full px-2.5 py-0.5 text-xs font-bold"
                 x-text="'Sản phẩm ' + filters.product"

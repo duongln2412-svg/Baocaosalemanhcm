@@ -109,48 +109,84 @@ function businessDashboard(initialAuth = {}) {
     salemanTables: {},
     cn2026Data: {},
     cn2026ChartBranch: 'ALL',
-    cn2026TablesMeta: [
-      {
-        stateId: 'cn1',
-        dataKey: 'table1',
-        exportKey: 'cn2026_table1',
-        num: 1,
-        shortTitle: 'Gross Internet (CN Bán)',
-        title: 'Kết Quả Gross Internet (CN Bán)',
-        desc: 'Số liệu Thực hiện (gid=495710582) so với Kế hoạch (gid=476746333). Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
-        inverse: false,
-      },
-      {
-        stateId: 'cn2',
-        dataKey: 'table2',
-        exportKey: 'cn2026_table2',
-        num: 2,
-        shortTitle: 'Rời mạng Internet (CNQL)',
-        title: 'Kết Quả Rời mạng Internet (CNQL)',
-        desc: 'Số liệu Rời mạng thực hiện vs Kế hoạch (CNQL). ≥100% đỏ, <100% xanh lá • Hạng 1 thấp nhất.',
-        inverse: true,
-      },
-      {
-        stateId: 'cn3',
-        dataKey: 'table3',
-        exportKey: 'cn2026_table3',
-        num: 3,
-        shortTitle: 'Net Internet (CN Bán)',
-        title: 'Kết Quả Net Internet (CN Bán)',
-        desc: 'Số liệu Net Internet (CN Bán) so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
-        inverse: false,
-      },
-      {
-        stateId: 'cn4',
-        dataKey: 'table4',
-        exportKey: 'cn2026_table4',
-        num: 4,
-        shortTitle: 'Camera (thiết bị) theo CN bán',
-        title: 'Kết Quả Camera (thiết bị) theo CN bán',
-        desc: 'Số liệu Camera (thiết bị) theo CN bán so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
-        inverse: false,
-      },
-    ],
+    getCn2026TablesMeta() {
+      if (this.filters.product === 'FPL') {
+        return [
+          {
+            stateId: 'cn1',
+            dataKey: 'table1',
+            exportKey: 'cn2026_table1',
+            num: 1,
+            shortTitle: 'Gross FPT Play theo HĐ (CN bán)',
+            title: 'Kết Quả Gross FPT Play theo Hợp đồng (CN bán)',
+            desc: 'Số liệu Thực hiện (gid=495710582) so với Kế hoạch (gid=476746333). Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+            inverse: false,
+          },
+          {
+            stateId: 'cn2',
+            dataKey: 'table2',
+            exportKey: 'cn2026_table2',
+            num: 2,
+            shortTitle: 'Rời mạng FPT Play theo HĐ (CNQL)',
+            title: 'Kết Quả Rời mạng FPT Play theo Hợp đồng (CNQL)',
+            desc: 'Số liệu Rời mạng thực hiện vs Kế hoạch (CNQL). ≥100% đỏ, <100% xanh lá • Hạng 1 thấp nhất.',
+            inverse: true,
+          },
+          {
+            stateId: 'cn3',
+            dataKey: 'table3',
+            exportKey: 'cn2026_table3',
+            num: 3,
+            shortTitle: 'Net FPT Play theo HĐ (CN bán)',
+            title: 'Kết Quả Net FPT Play theo Hợp đồng (CN bán)',
+            desc: 'Số liệu Net FPT Play theo Hợp đồng (CN bán) so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+            inverse: false,
+          },
+        ];
+      }
+      return [
+        {
+          stateId: 'cn1',
+          dataKey: 'table1',
+          exportKey: 'cn2026_table1',
+          num: 1,
+          shortTitle: 'Gross Internet (CN Bán)',
+          title: 'Kết Quả Gross Internet (CN Bán)',
+          desc: 'Số liệu Thực hiện (gid=495710582) so với Kế hoạch (gid=476746333). Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+          inverse: false,
+        },
+        {
+          stateId: 'cn2',
+          dataKey: 'table2',
+          exportKey: 'cn2026_table2',
+          num: 2,
+          shortTitle: 'Rời mạng Internet (CNQL)',
+          title: 'Kết Quả Rời mạng Internet (CNQL)',
+          desc: 'Số liệu Rời mạng thực hiện vs Kế hoạch (CNQL). ≥100% đỏ, <100% xanh lá • Hạng 1 thấp nhất.',
+          inverse: true,
+        },
+        {
+          stateId: 'cn3',
+          dataKey: 'table3',
+          exportKey: 'cn2026_table3',
+          num: 3,
+          shortTitle: 'Net Internet (CN Bán)',
+          title: 'Kết Quả Net Internet (CN Bán)',
+          desc: 'Số liệu Net Internet (CN Bán) so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+          inverse: false,
+        },
+        {
+          stateId: 'cn4',
+          dataKey: 'table4',
+          exportKey: 'cn2026_table4',
+          num: 4,
+          shortTitle: 'Camera (thiết bị) theo CN bán',
+          title: 'Kết Quả Camera (thiết bị) theo CN bán',
+          desc: 'Số liệu Camera (thiết bị) theo CN bán so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+          inverse: false,
+        },
+      ];
+    },
     chartsData: {},
 
     // Trạng thái sort / search / phân trang độc lập cho từng bảng
@@ -1085,10 +1121,11 @@ function businessDashboard(initialAuth = {}) {
     },
 
     renderCnqlChart() {
+      this.destroyChart('cnql2026');
+      if (this.filters.product === 'FPL') return;
       const ctx = document.getElementById('chartCnql2026');
       const chartData = this.cn2026Data?.table5_chart;
       if (!ctx || !chartData) return;
-      this.destroyChart('cnql2026');
 
       const series = this.getCnqlMonthlySeries();
       const labels = series.months.map((m) => 'Tháng ' + m.slice(1));

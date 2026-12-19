@@ -414,12 +414,20 @@ def build_table_matrix(
         sub_key = table_key.replace("cn2026_", "")
         t = (payload.cn2026 or {}).get(sub_key) or {}
         ytd_m = int(t.get("ytd_month") or 0)
-        sheet_names = {
-            "cn2026_table1": "CN26_1_GrossINT",
-            "cn2026_table2": "CN26_2_RoiMangINT",
-            "cn2026_table3": "CN26_3_NetINT",
-            "cn2026_table4": "CN26_4_Camera",
-        }
+        if str(payload.product).upper() == "FPL":
+            sheet_names = {
+                "cn2026_table1": "CN26_1_GrossFPL",
+                "cn2026_table2": "CN26_2_RoiMangFPL",
+                "cn2026_table3": "CN26_3_NetFPL",
+                "cn2026_table4": "CN26_4_Extra",
+            }
+        else:
+            sheet_names = {
+                "cn2026_table1": "CN26_1_GrossINT",
+                "cn2026_table2": "CN26_2_RoiMangINT",
+                "cn2026_table3": "CN26_3_NetINT",
+                "cn2026_table4": "CN26_4_Camera",
+            }
         month_headers: List[str] = []
         for m in range(1, 13):
             month_headers.extend([f"T{m} TH", f"T{m} KH", f"T{m} HT (%)"])
@@ -587,14 +595,15 @@ def export_excel_bytes(payload: DashboardPayload, table_key: str = "all") -> byt
     default_sheet = wb.active
     wb.remove(default_sheet)
 
+    is_fpl = str(payload.product).upper() == "FPL"
     if table_key == "all":
-        keys = ALL_TABLE_KEYS
+        keys = ALL_TABLE_KEYS[:12] if is_fpl else ALL_TABLE_KEYS
     elif table_key == "pkd_all":
         keys = ALL_TABLE_KEYS[:4]
     elif table_key == "sm_all":
         keys = ALL_TABLE_KEYS[4:9]
     elif table_key == "cn2026_all":
-        keys = ALL_TABLE_KEYS[9:]
+        keys = ALL_TABLE_KEYS[9:12] if is_fpl else ALL_TABLE_KEYS[9:]
     else:
         keys = [table_key]
 
