@@ -15,6 +15,7 @@ from app.models.schemas import (
     AuthStatusResponse,
     DashboardMeta,
     DashboardPayload,
+    DateBasisType,
     PageViewStatsResponse,
     ProductType,
     UploadBatchResponse,
@@ -69,6 +70,10 @@ def api_meta() -> DashboardMeta:
 @router.get("/dashboard", response_model=DashboardPayload)
 def api_dashboard(
     product: ProductType = Query(default="INT", description="Sản phẩm: INT hoặc FPL"),
+    date_basis: DateBasisType = Query(
+        default="created",
+        description="Cách tính PTTB: 'created' (Ngày tạo HĐ) hoặc 'online' (Ngày online)",
+    ),
     branches: Optional[str] = Query(default=None, description="Danh sách chi nhánh ngăn cách bởi dấu phẩy"),
     date_from: Optional[date] = Query(default=None, description="Từ ngày (YYYY-MM-DD)"),
     date_to: Optional[date] = Query(default=None, description="Đến ngày (YYYY-MM-DD)"),
@@ -82,6 +87,7 @@ def api_dashboard(
         date_from=date_from,
         date_to=date_to,
         cache_ttl_seconds=_cache.ttl_seconds,
+        date_basis=date_basis,
     )
 
 
@@ -107,6 +113,7 @@ def _require_admin(request: Request) -> str:
 def api_export_excel(
     table: str = Query(default="all", description="Mã bảng cần xuất hoặc 'all'"),
     product: ProductType = Query(default="INT"),
+    date_basis: DateBasisType = Query(default="created"),
     branches: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
@@ -121,6 +128,7 @@ def api_export_excel(
         date_from=date_from,
         date_to=date_to,
         cache_ttl_seconds=_cache.ttl_seconds,
+        date_basis=date_basis,
     )
     try:
         content = export_excel_bytes(payload, table_key=table)
@@ -139,6 +147,7 @@ def api_export_excel(
 def api_export_csv(
     table: str = Query(..., description="Mã bảng cần xuất CSV (VD: pkd_table1, sm_table5)"),
     product: ProductType = Query(default="INT"),
+    date_basis: DateBasisType = Query(default="created"),
     branches: Optional[str] = Query(default=None),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
@@ -153,6 +162,7 @@ def api_export_csv(
         date_from=date_from,
         date_to=date_to,
         cache_ttl_seconds=_cache.ttl_seconds,
+        date_basis=date_basis,
     )
     try:
         content = export_csv_bytes(payload, table_key=table)

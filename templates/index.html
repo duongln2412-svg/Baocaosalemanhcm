@@ -45,6 +45,8 @@
               <span x-show="activeTab !== 'cn2026'">
                 Kỳ báo cáo:
                 <strong class="text-slate-700" x-text="fmtDateVN(filters.date_from) + ' – ' + fmtDateVN(filters.date_to)"></strong>
+                • Tính PTTB:
+                <strong class="text-brand-800" x-text="filters.date_basis === 'online' ? 'Ngày online' : 'Ngày tạo HĐ'"></strong>
                 •
               </span>
               <span x-show="activeTab === 'cn2026'">

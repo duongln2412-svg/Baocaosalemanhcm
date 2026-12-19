@@ -1209,3 +1209,104 @@ def test_cn2026_results_plan_ranking_and_cnql_chart():
         "CN26_2_RoiMangFPL",
         "CN26_3_NetFPL",
     ]
+
+
+def test_date_basis_created_vs_online_for_int_and_fpl(monkeypatch):
+    """Kiểm tra lựa chọn Ngày tạo HĐ vs Ngày online áp dụng cho cả INT và FPL ở Tab PKD & Saleman."""
+    from app.main import app
+    from app.routers import api as api_router
+
+    plan_df = normalize_plan_summary(
+        pd.DataFrame(
+            [{"Chi nhánh": "SG01", "Phòng Kinh Doanh": "SG01B1", "Kế hoạch INT": "10", "Kế hoạch FPL": "10"}]
+        )
+    )
+    saleman_df = normalize_saleman_plan(
+        pd.DataFrame(
+            [{"Chi nhánh": "SG01", "Phòng KD": "SG01B1", "Tên IBB (theo inside)": "Nguyen Van A", "Acc bán hàng": "HCM.Nguyen Van A", "Kế hoạch INT": "5", "Kế hoạch FPL": "5"}],
+        ),
+        default_branch="SG01",
+    )
+
+    def _make_contracts(prod: str):
+        return normalize_contracts_df(
+            pd.DataFrame(
+                [
+                    # Tạo 30/11, Online 02/12 -> chỉ tính trong 01-05/12 khi chọn Ngày online (cột 02/12)
+                    {
+                        "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                        "Hợp đồng": f"{prod}_1", "Tình trạng": "Bình thường",
+                        "Ngày tạo HĐ": "11/30/2026", "Ngày Online": "12/2/2026",
+                        "Acc nhân viên bán": "HCM.Nguyen Van A", "Tiền hòa mạng": "100",
+                    },
+                    # Tạo 02/12, chưa Online -> chỉ tính khi chọn Ngày tạo HĐ (cột 02/12)
+                    {
+                        "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                        "Hợp đồng": f"{prod}_2", "Tình trạng": "Bình thường",
+                        "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "",
+                        "Acc nhân viên bán": "HCM.Nguyen Van A", "Tiền hòa mạng": "200",
+                    },
+                    # Tạo 01/12, Online 03/12 -> tính cả 2, nhưng rơi vào 2026-12-01 (created) vs 2026-12-03 (online)
+                    {
+                        "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                        "Hợp đồng": f"{prod}_3", "Tình trạng": "Bình thường",
+                        "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "12/3/2026",
+                        "Acc nhân viên bán": "HCM.Nguyen Van A", "Tiền hòa mạng": "300",
+                    },
+                ]
+            ),
+            prod,
+            [],
+        )
+
+    ds = LoadedDataset(
+        plan_summary=plan_df,
+        saleman_plan=saleman_df,
+        sales_int=_make_contracts("INT"),
+        sales_fpl=_make_contracts("FPL"),
+        province_map={"BDG": "Bình Dương"},
+        mode="test",
+    )
+
+    for prod in ("INT", "FPL"):
+        # 1. Ngày tạo HĐ -> INT_2/FPL_2 (02/12) + INT_3/FPL_3 (01/12) = 2 HĐ
+        p_created = build_dashboard_payload(
+            ds, product=prod, date_from=date(2026, 12, 1), date_to=date(2026, 12, 4), date_basis="created"
+        )
+        assert p_created.date_basis == "created"
+        assert p_created.kpi.total_pttb == 2
+        pkd_c = next(r for r in p_created.pkd_tables["table1"]["rows"] if r["pkd_code"] == "SG01B1")
+        sm_c = next(r for r in p_created.saleman_tables["table1"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+        assert pkd_c["total_pttb"] == 2
+        assert pkd_c["daily"]["2026-12-01"] == 1
+        assert pkd_c["daily"]["2026-12-02"] == 1
+        assert pkd_c["daily"]["2026-12-03"] == 0
+        assert sm_c["total_pttb"] == 2
+        assert sm_c["daily"]["2026-12-01"] == 1 and sm_c["daily"]["2026-12-02"] == 1
+
+        # 2. Ngày online -> INT_1/FPL_1 (02/12) + INT_3/FPL_3 (03/12) = 2 HĐ, đồng thời tháng 11 có 0 online
+        p_online = build_dashboard_payload(
+            ds, product=prod, date_from=date(2026, 12, 1), date_to=date(2026, 12, 4), date_basis="online"
+        )
+        assert p_online.date_basis == "online"
+        assert p_online.kpi.total_pttb == 2
+        assert p_online.kpi.online_count == 2
+        pkd_o = next(r for r in p_online.pkd_tables["table1"]["rows"] if r["pkd_code"] == "SG01B1")
+        sm_o = next(r for r in p_online.saleman_tables["table1"]["rows"] if r["saleman_name"] == "Nguyen Van A")
+        assert pkd_o["total_pttb"] == 2
+        assert pkd_o["daily"]["2026-12-01"] == 0
+        assert pkd_o["daily"]["2026-12-02"] == 1
+        assert pkd_o["daily"]["2026-12-03"] == 1
+        assert sm_o["total_pttb"] == 2
+        assert sm_o["daily"]["2026-12-02"] == 1 and sm_o["daily"]["2026-12-03"] == 1
+
+    # 3. Kiểm tra API /api/dashboard nhận date_basis=online cho cả INT & FPL
+    monkeypatch.setattr(api_router, "get_dataset", lambda force_refresh=False: ds)
+    client = TestClient(app)
+    for prod in ("INT", "FPL"):
+        resp = client.get(f"/api/dashboard?product={prod}&date_basis=online&date_from=2026-12-01&date_to=2026-12-04")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["date_basis"] == "online"
+        assert body["kpi"]["total_pttb"] == 2
+        assert body["pkd_tables"]["table1"]["totals"]["daily"]["2026-12-03"] == 1

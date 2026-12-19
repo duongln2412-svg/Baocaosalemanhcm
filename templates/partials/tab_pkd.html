@@ -10,7 +10,7 @@
       <div class="mb-3 flex items-center justify-between">
         <div>
           <h3 class="text-sm font-bold text-brand-900">Xu hướng PTTB theo ngày</h3>
-          <p class="text-xs text-slate-500">Diễn biến theo Ngày tạo HĐ</p>
+          <p class="text-xs text-slate-500" x-text="filters.date_basis === 'online' ? 'Diễn biến theo Ngày online' : 'Diễn biến theo Ngày tạo HĐ'"></p>
         </div>
         <span class="rounded-lg bg-accent-50 px-2.5 py-1 text-[11px] font-semibold text-accent-700" x-text="dateColumns.length + ' ngày'"></span>
       </div>
@@ -58,7 +58,7 @@
           <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white">1</span>
           <h2 class="text-base font-bold text-brand-900">PTTB theo Phòng Kinh Doanh của từng chi nhánh</h2>
         </div>
-        <p class="mt-0.5 text-xs text-slate-500">Tỉ lệ hoàn thành = HĐ bình thường / Kế hoạch. Cột ngày tính tổng PTTB mọi tình trạng theo Ngày tạo HĐ.</p>
+        <p class="mt-0.5 text-xs text-slate-500" x-text="'Tỉ lệ hoàn thành = HĐ bình thường / Kế hoạch. Cột ngày tính tổng PTTB mọi tình trạng theo ' + (filters.date_basis === 'online' ? 'Ngày online.' : 'Ngày tạo HĐ.')"></p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -105,7 +105,7 @@
             <th
               @click="toggleSort('pkd1', 'pttb_mom_pct')"
               class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
-              :title="'So sánh Tổng HĐ theo ngày tạo với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+              :title="'So sánh Tổng HĐ theo ' + (filters.date_basis === 'online' ? 'ngày online' : 'ngày tạo') + ' với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
             >
               So sánh cùng kỳ <span x-text="sortIcon('pkd1', 'pttb_mom_pct')"></span>
             </th>

@@ -9,15 +9,20 @@ from pydantic import BaseModel, Field
 
 
 ProductType = Literal["INT", "FPL"]
+DateBasisType = Literal["created", "online"]
 
 
 class FilterParams(BaseModel):
-    """Tham số lọc dùng chung cho cả 2 tab."""
+    """Tham số lọc dùng chung cho các tab."""
 
     branches: List[str] = Field(default_factory=list, description="Danh sách mã chi nhánh chọn lọc")
-    date_from: Optional[date] = Field(default=None, description="Ngày bắt đầu (theo Ngày tạo HĐ)")
-    date_to: Optional[date] = Field(default=None, description="Ngày kết thúc (theo Ngày tạo HĐ)")
+    date_from: Optional[date] = Field(default=None, description="Ngày bắt đầu lọc")
+    date_to: Optional[date] = Field(default=None, description="Ngày kết thúc lọc")
     product: ProductType = Field(default="INT", description="Sản phẩm: INT hoặc FPL")
+    date_basis: DateBasisType = Field(
+        default="created",
+        description="Cách tính PTTB: 'created' (Ngày tạo HĐ) hoặc 'online' (Ngày online)",
+    )
 
 
 class DataSourceStatus(BaseModel):
@@ -129,6 +134,7 @@ class DashboardPayload(BaseModel):
     """Dữ liệu tổng hợp trả về cho frontend."""
 
     product: ProductType
+    date_basis: DateBasisType = "created"
     date_from: str
     date_to: str
     prev_date_from: str = ""

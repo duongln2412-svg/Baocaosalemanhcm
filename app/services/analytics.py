@@ -17,6 +17,7 @@ from app.models.schemas import (
     DashboardMeta,
     DashboardPayload,
     DataSourceStatus,
+    DateBasisType,
     KPISummary,
     ProductType,
 )
@@ -75,20 +76,22 @@ def _filter_and_enrich_contracts(
     d_from: date,
     d_to: date,
     province_map: Dict[str, str],
+    date_basis: DateBasisType = "created",
 ) -> pd.DataFrame:
-    """Lọc hợp đồng theo chi nhánh & khoảng Ngày tạo HĐ rồi gắn nhãn HCM/Tỉnh."""
-    if raw_contracts is not None and not raw_contracts.empty and "created_dt" in raw_contracts.columns:
+    """Lọc hợp đồng theo chi nhánh & mốc thời gian (Ngày tạo HĐ hoặc Ngày online) rồi gắn nhãn HCM/Tỉnh."""
+    dt_col = "online_dt" if date_basis == "online" else "created_dt"
+    if raw_contracts is not None and not raw_contracts.empty and dt_col in raw_contracts.columns:
         df = raw_contracts.copy()
         if selected_branches:
             df = df.loc[df["branch_code"].isin(selected_branches)].copy()
-        valid_dt = df["created_dt"].notna()
-        in_range = valid_dt & (df["created_dt"].dt.date >= d_from) & (df["created_dt"].dt.date <= d_to)
+        valid_dt = df[dt_col].notna()
+        in_range = valid_dt & (df[dt_col].dt.date >= d_from) & (df[dt_col].dt.date <= d_to)
         df = df.loc[in_range].copy()
     else:
         df = pd.DataFrame()
 
     if not df.empty:
-        df["created_date_str"] = df["created_dt"].dt.strftime("%Y-%m-%d")
+        df["created_date_str"] = df[dt_col].dt.strftime("%Y-%m-%d")
         contract_keys = df["_contract_key"].tolist() if "_contract_key" in df.columns else [""] * len(df)
         prov_info = [
             _resolve_province_info(code, province_map, contract_code=ck)
@@ -429,6 +432,7 @@ def build_dashboard_payload(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     cache_ttl_seconds: int = 300,
+    date_basis: DateBasisType = "created",
 ) -> DashboardPayload:
     """Tính toán toàn bộ KPI, 4 bảng Tab Phòng KD, 5 bảng Tab Saleman và dữ liệu biểu đồ."""
     meta = build_meta(dataset, cache_ttl_seconds=cache_ttl_seconds)
@@ -472,11 +476,15 @@ def build_dashboard_payload(
         plan_pkd_df["plan_fpl"] = plan_pkd_df["_sm_plan_fpl"].fillna(0).astype(int)
         plan_pkd_df = plan_pkd_df.drop(columns=["_sm_plan_fpl"])
 
-    # 2. Lọc hợp đồng theo chi nhánh và mốc thời gian (Ngày tạo HĐ) cho kỳ hiện tại & cùng kỳ tháng trước
+    # 2. Lọc hợp đồng theo chi nhánh và mốc thời gian (Ngày tạo HĐ / Ngày online) cho kỳ hiện tại & cùng kỳ tháng trước
     prev_from = _shift_prev_month(eff_from)
     prev_to = _shift_prev_month(eff_to)
-    df = _filter_and_enrich_contracts(raw_contracts, selected_branches, eff_from, eff_to, dataset.province_map)
-    prev_df = _filter_and_enrich_contracts(raw_contracts, selected_branches, prev_from, prev_to, dataset.province_map)
+    df = _filter_and_enrich_contracts(
+        raw_contracts, selected_branches, eff_from, eff_to, dataset.province_map, date_basis=date_basis
+    )
+    prev_df = _filter_and_enrich_contracts(
+        raw_contracts, selected_branches, prev_from, prev_to, dataset.province_map, date_basis=date_basis
+    )
 
     date_columns = _build_date_columns(df, eff_from, eff_to)
     prepaid_columns = sorted({int(m) for m in df["prepaid_months"].dropna().tolist()}) if not df.empty else [1]
@@ -1255,6 +1263,7 @@ def build_dashboard_payload(
 
     return DashboardPayload(
         product=product,
+        date_basis=date_basis,
         date_from=eff_from.isoformat(),
         date_to=eff_to.isoformat(),
         prev_date_from=prev_from.isoformat(),

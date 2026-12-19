@@ -76,7 +76,7 @@
             <th
               @click="toggleSort('sm1', 'pttb_mom_pct')"
               class="min-w-[130px] cursor-pointer px-3 py-3 text-right"
-              :title="'So sánh Tổng HĐ theo ngày tạo với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
+              :title="'So sánh Tổng HĐ theo ' + (filters.date_basis === 'online' ? 'ngày online' : 'ngày tạo') + ' với cùng kỳ tháng trước (' + fmtDateVN(prevDateFrom) + ' – ' + fmtDateVN(prevDateTo) + ')'"
             >
               So sánh cùng kỳ <span x-text="sortIcon('sm1', 'pttb_mom_pct')"></span>
             </th>

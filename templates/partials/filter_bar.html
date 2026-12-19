@@ -67,9 +67,10 @@
 
       <!-- Từ ngày -->
       <div class="xl:col-span-2">
-        <label class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Từ ngày (Ngày tạo HĐ)
-        </label>
+        <label
+          class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500"
+          x-text="draftFilters.date_basis === 'online' ? 'Từ ngày (Ngày online)' : 'Từ ngày (Ngày tạo HĐ)'"
+        ></label>
         <input
           type="date"
           x-model="draftFilters.date_from"
@@ -152,21 +153,50 @@
       </div>
     </div>
 
-    <!-- Hàng 2: Preset mốc thời gian + Nút Làm mới dữ liệu & Xuất Excel tổng hợp -->
+    <!-- Hàng 2: Preset mốc thời gian + Cách tính PTTB + Nút Làm mới dữ liệu & Xuất Excel tổng hợp -->
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="mr-1 text-xs font-medium text-slate-500">Mốc nhanh:</span>
-        <template x-for="preset in datePresets" :key="preset.id">
-          <button
-            type="button"
-            @click="applyDatePreset(preset.id)"
-            :class="activePreset === preset.id
-              ? 'bg-brand-50 text-brand-800 border-brand-300 ring-1 ring-brand-200 font-semibold'
-              : 'bg-white text-slate-600 border-slate-200 hover:border-brand-300 hover:text-brand-800'"
-            class="rounded-full border px-3 py-1 text-xs transition-all active:scale-95"
-            x-text="preset.label"
-          ></button>
-        </template>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="mr-1 text-xs font-medium text-slate-500">Mốc nhanh:</span>
+          <template x-for="preset in datePresets" :key="preset.id">
+            <button
+              type="button"
+              @click="applyDatePreset(preset.id)"
+              :class="activePreset === preset.id
+                ? 'bg-brand-50 text-brand-800 border-brand-300 ring-1 ring-brand-200 font-semibold'
+                : 'bg-white text-slate-600 border-slate-200 hover:border-brand-300 hover:text-brand-800'"
+              class="rounded-full border px-3 py-1 text-xs transition-all active:scale-95"
+              x-text="preset.label"
+            ></button>
+          </template>
+        </div>
+
+        <!-- Chọn cách thức lấy dữ liệu PTTB (Tab Phòng KD & Chi tiết Saleman) -->
+        <div class="flex flex-wrap items-center gap-1.5 border-slate-200 lg:border-l lg:pl-3">
+          <span class="text-xs font-medium text-slate-500">Tính PTTB:</span>
+          <div class="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-0.5">
+            <button
+              type="button"
+              @click="draftFilters.date_basis = 'created'; applyFilters()"
+              :class="draftFilters.date_basis === 'created'
+                ? 'bg-brand-900 text-white shadow-sm'
+                : 'text-slate-600 hover:text-brand-900'"
+              class="rounded-lg px-2.5 py-1 text-xs font-bold transition-all"
+            >
+              Ngày tạo HĐ
+            </button>
+            <button
+              type="button"
+              @click="draftFilters.date_basis = 'online'; applyFilters()"
+              :class="draftFilters.date_basis === 'online'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-600 hover:text-sky-700'"
+              class="rounded-lg px-2.5 py-1 text-xs font-bold transition-all"
+            >
+              Ngày online
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">

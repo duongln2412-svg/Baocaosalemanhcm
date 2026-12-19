@@ -60,12 +60,14 @@ function businessDashboard(initialAuth = {}) {
       date_from: '',
       date_to: '',
       product: 'INT',
+      date_basis: 'created',
     },
     draftFilters: {
       branches: [],
       date_from: '',
       date_to: '',
       product: 'INT',
+      date_basis: 'created',
     },
 
     datePresets: [
@@ -310,6 +312,7 @@ function businessDashboard(initialAuth = {}) {
     buildQueryParams() {
       const params = new URLSearchParams();
       params.set('product', this.filters.product);
+      params.set('date_basis', this.filters.date_basis || 'created');
       if (this.filters.branches && this.filters.branches.length > 0) {
         params.set('branches', this.filters.branches.join(','));
       }
@@ -365,6 +368,7 @@ function businessDashboard(initialAuth = {}) {
         date_from: this.draftFilters.date_from,
         date_to: this.draftFilters.date_to,
         product: this.draftFilters.product,
+        date_basis: this.draftFilters.date_basis || 'created',
       };
       await this.fetchDashboard();
     },
@@ -377,6 +381,7 @@ function businessDashboard(initialAuth = {}) {
         date_from: this.metaDefaults.date_from,
         date_to: this.metaDefaults.date_to,
         product: 'INT',
+        date_basis: 'created',
       };
       this.filters = { ...this.draftFilters, branches: [] };
       Object.keys(this.tableState).forEach((k) => {
