@@ -1267,5 +1267,331 @@ def build_dashboard_payload(
         pkd_tables=pkd_tables,
         saleman_tables=saleman_tables,
         charts=charts,
+        cn2026=build_cn2026_payload(dataset, selected_branches),
         status=build_status(dataset, cache_ttl_seconds=cache_ttl_seconds),
     )
+
+
+def _branch_sort_num(branch_code: str, branch_display: str) -> Tuple[int, str]:
+    """Tạo khóa sắp xếp tự nhiên cho chi nhánh (SG01..SG16)."""
+    m = re.search(r"(\d+)$", branch_display or branch_code or "")
+    if m:
+        return (int(m.group(1)), branch_code)
+    return (999, branch_code)
+
+
+def _build_single_cn2026_table(
+    table_key: str,
+    title: str,
+    result_section: Optional[Dict[str, Any]],
+    plan_section: Optional[Dict[str, Any]],
+    selected_branches: Optional[List[str]],
+    is_inverse: bool = False,
+) -> Dict[str, Any]:
+    """Xây dựng dữ liệu bảng Kết quả vs Kế hoạch 2026 và xếp hạng chi nhánh."""
+    res_rows = (result_section or {}).get("rows") or []
+    plan_rows = (plan_section or {}).get("rows") or []
+
+    # Xác định tháng có số liệu thực hiện mới nhất (mặc định tối đa 1..12)
+    ytd_month = 0
+    for m in range(12, 0, -1):
+        mk = f"T{m}"
+        if any((r.get("months") or {}).get(mk) is not None for r in res_rows):
+            ytd_month = m
+            break
+
+    res_by_code = {str(r.get("branch_code", "")).upper(): r for r in res_rows if r.get("branch_code")}
+    plan_by_code = {str(r.get("branch_code", "")).upper(): r for r in plan_rows if r.get("branch_code")}
+
+    ordered_codes: List[str] = []
+    seen_codes = set()
+    for r in res_rows:
+        code = str(r.get("branch_code", "")).upper()
+        if code and code not in seen_codes:
+            seen_codes.add(code)
+            ordered_codes.append(code)
+    for r in plan_rows:
+        code = str(r.get("branch_code", "")).upper()
+        if code and code not in seen_codes:
+            seen_codes.add(code)
+            ordered_codes.append(code)
+
+    selected_set = {normalize_code(b) for b in (selected_branches or []) if b}
+    if selected_set:
+        ordered_codes = [c for c in ordered_codes if c in selected_set]
+
+    table_rows: List[Dict[str, Any]] = []
+    total_act_months = {f"T{m}": 0 for m in range(1, 13)}
+    total_act_has_val = {f"T{m}": False for m in range(1, 13)}
+    total_plan_months = {f"T{m}": 0 for m in range(1, 13)}
+    total_plan_has_val = {f"T{m}": False for m in range(1, 13)}
+
+    for code in ordered_codes:
+        r_row = res_by_code.get(code) or {}
+        p_row = plan_by_code.get(code) or {}
+        branch_display = str(r_row.get("branch_display") or p_row.get("branch_display") or code)
+        r_months = r_row.get("months") or {}
+        p_months = p_row.get("months") or {}
+
+        months_detail: Dict[str, Dict[str, Any]] = {}
+        ytd_actual = 0
+        ytd_plan = 0
+        year_plan = 0
+
+        for m in range(1, 13):
+            mk = f"T{m}"
+            act = r_months.get(mk)
+            pln = p_months.get(mk)
+            rate = round((float(act) / float(pln)) * 100.0, 1) if (act is not None and pln is not None and pln > 0) else None
+            months_detail[mk] = {
+                "actual": int(act) if act is not None else None,
+                "plan": int(pln) if pln is not None else None,
+                "rate": rate,
+            }
+            if act is not None:
+                total_act_months[mk] += int(act)
+                total_act_has_val[mk] = True
+            if pln is not None:
+                total_plan_months[mk] += int(pln)
+                total_plan_has_val[mk] = True
+                year_plan += int(pln)
+            if m <= ytd_month:
+                if act is not None:
+                    ytd_actual += int(act)
+                if pln is not None:
+                    ytd_plan += int(pln)
+
+        ytd_rate = (
+            round((float(ytd_actual) / float(ytd_plan)) * 100.0, 1)
+            if (ytd_month > 0 and ytd_plan > 0)
+            else None
+        )
+        year_progress_rate = (
+            round((float(ytd_actual) / float(year_plan)) * 100.0, 1)
+            if (ytd_month > 0 and year_plan > 0)
+            else None
+        )
+
+        table_rows.append(
+            {
+                "branch_code": code,
+                "branch_display": branch_display,
+                "months": months_detail,
+                "ytd_actual": ytd_actual,
+                "ytd_plan": ytd_plan,
+                "ytd_rate": ytd_rate,
+                "year_plan": year_plan,
+                "year_progress_rate": year_progress_rate,
+                "rank": None,
+            }
+        )
+
+    # Xếp hạng theo tỉ lệ hoàn thành lũy kế đến tháng hiện tại
+    rankable = [r for r in table_rows if r["ytd_rate"] is not None]
+    if is_inverse:
+        rankable.sort(key=lambda r: (float(r["ytd_rate"]), float(r["ytd_actual"]), _branch_sort_num(r["branch_code"], r["branch_display"])))
+    else:
+        rankable.sort(
+            key=lambda r: (-float(r["ytd_rate"]), -float(r["ytd_actual"]), _branch_sort_num(r["branch_code"], r["branch_display"]))
+        )
+    for idx, row in enumerate(rankable, start=1):
+        row["rank"] = idx
+
+    # Sắp xếp mặc định bảng theo thứ tự Hạng (các đơn vị không có kế hoạch xuống cuối)
+    table_rows.sort(
+        key=lambda r: (
+            r["rank"] if r["rank"] is not None else 9999,
+            _branch_sort_num(r["branch_code"], r["branch_display"]),
+        )
+    )
+
+    total_months_detail: Dict[str, Dict[str, Any]] = {}
+    tot_ytd_act = 0
+    tot_ytd_plan = 0
+    tot_year_plan = 0
+    for m in range(1, 13):
+        mk = f"T{m}"
+        act = total_act_months[mk] if total_act_has_val[mk] else None
+        pln = total_plan_months[mk] if total_plan_has_val[mk] else None
+        rate = round((float(act) / float(pln)) * 100.0, 1) if (act is not None and pln is not None and pln > 0) else None
+        total_months_detail[mk] = {"actual": act, "plan": pln, "rate": rate}
+        if pln is not None:
+            tot_year_plan += pln
+        if m <= ytd_month:
+            if act is not None:
+                tot_ytd_act += act
+            if pln is not None:
+                tot_ytd_plan += pln
+
+    tot_ytd_rate = (
+        round((float(tot_ytd_act) / float(tot_ytd_plan)) * 100.0, 1)
+        if (ytd_month > 0 and tot_ytd_plan > 0)
+        else None
+    )
+    tot_year_progress = (
+        round((float(tot_ytd_act) / float(tot_year_plan)) * 100.0, 1)
+        if (ytd_month > 0 and tot_year_plan > 0)
+        else None
+    )
+
+    return {
+        "key": table_key,
+        "title": title,
+        "is_inverse": is_inverse,
+        "ytd_month": ytd_month,
+        "rows": table_rows,
+        "totals": {
+            "branch_code": "TỔNG HCM",
+            "branch_display": "HCM",
+            "months": total_months_detail,
+            "ytd_actual": tot_ytd_act,
+            "ytd_plan": tot_ytd_plan,
+            "ytd_rate": tot_ytd_rate,
+            "year_plan": tot_year_plan,
+            "year_progress_rate": tot_year_progress,
+        },
+    }
+
+
+def build_cn2026_payload(
+    dataset: LoadedDataset,
+    selected_branches: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Tổng hợp toàn bộ dữ liệu cho Tab Kết Quả CN 2026 (Bảng 1–4 và Biểu đồ CNQL Table 5)."""
+    results = dataset.cn_result_2026 or {}
+    plans = dataset.cn_plan_2026 or {}
+    cnql = dataset.cnql_pttb_2026 or {}
+
+    table_specs = [
+        ("table1", "Bảng 1 – Kết Quả Gross Internet (CN Bán)", "Gross Internet (CN bán)", False),
+        ("table2", "Bảng 2 – Kết Quả Rời mạng Internet (CNQL)", "Rời mạng Internet (CNQL)", True),
+        ("table3", "Bảng 3 – Kết Quả Net Internet (CN Bán)", "Net Internet (CN bán)", False),
+        ("table4", "Bảng 4 – Kết Quả Camera (thiết bị) theo CN bán", "Camera (thiết bị) theo CN bán", False),
+    ]
+
+    payload: Dict[str, Any] = {}
+    max_ytd_month = 0
+    for key, title, sec_name, is_inverse in table_specs:
+        sec_key = normalize_key(sec_name)
+        tbl = _build_single_cn2026_table(
+            table_key=key,
+            title=title,
+            result_section=results.get(sec_key),
+            plan_section=plans.get(sec_key),
+            selected_branches=selected_branches,
+            is_inverse=is_inverse,
+        )
+        max_ytd_month = max(max_ytd_month, int(tbl.get("ytd_month") or 0))
+        payload[key] = tbl
+
+    # Table 5: Biểu đồ PTTB theo CNQL (sheet gid=102241602)
+    sec_int = cnql.get(normalize_key("Gross Internet CNQL")) or {}
+    sec_fpl = cnql.get(normalize_key("Gross FPT Play theo Hợp đồng CNQL")) or {}
+    sec_cam = cnql.get(normalize_key("Camera (thiết bị) CNQL")) or {}
+
+    int_rows = sec_int.get("rows") or []
+    fpl_rows = sec_fpl.get("rows") or []
+    cam_rows = sec_cam.get("rows") or []
+
+    cnql_month = 0
+    for rows in (int_rows, fpl_rows, cam_rows):
+        for m in range(12, 0, -1):
+            mk = f"T{m}"
+            if any((r.get("months") or {}).get(mk) is not None for r in rows):
+                cnql_month = max(cnql_month, m)
+                break
+
+    int_by_code = {str(r.get("branch_code", "")).upper(): r for r in int_rows if r.get("branch_code")}
+    fpl_by_code = {str(r.get("branch_code", "")).upper(): r for r in fpl_rows if r.get("branch_code")}
+    cam_by_code = {str(r.get("branch_code", "")).upper(): r for r in cam_rows if r.get("branch_code")}
+
+    ordered_cnql_codes: List[str] = []
+    seen_cnql = set()
+    for rows in (int_rows, fpl_rows, cam_rows):
+        for r in rows:
+            code = str(r.get("branch_code", "")).upper()
+            if code and code not in seen_cnql:
+                seen_cnql.add(code)
+                ordered_cnql_codes.append(code)
+
+    selected_set = {normalize_code(b) for b in (selected_branches or []) if b}
+    if selected_set:
+        ordered_cnql_codes = [c for c in ordered_cnql_codes if c in selected_set]
+
+    cnql_summary_rows: List[Dict[str, Any]] = []
+    for code in ordered_cnql_codes:
+        ri = int_by_code.get(code) or {}
+        rf = fpl_by_code.get(code) or {}
+        rc = cam_by_code.get(code) or {}
+        branch_display = str(ri.get("branch_display") or rf.get("branch_display") or rc.get("branch_display") or code)
+
+        by_month: Dict[str, Dict[str, int]] = {}
+        ytd_int = 0
+        ytd_fpl = 0
+        ytd_cam = 0
+        for m in range(1, 13):
+            mk = f"T{m}"
+            vi = (ri.get("months") or {}).get(mk)
+            vf = (rf.get("months") or {}).get(mk)
+            vc = (rc.get("months") or {}).get(mk)
+            by_month[mk] = {
+                "gross_internet": int(vi) if vi is not None else 0,
+                "gross_fpt_play": int(vf) if vf is not None else 0,
+                "camera": int(vc) if vc is not None else 0,
+            }
+            if m <= cnql_month:
+                ytd_int += by_month[mk]["gross_internet"]
+                ytd_fpl += by_month[mk]["gross_fpt_play"]
+                ytd_cam += by_month[mk]["camera"]
+
+        cnql_summary_rows.append(
+            {
+                "branch_code": code,
+                "branch_display": branch_display,
+                "ytd_gross_internet": ytd_int,
+                "ytd_gross_fpt_play": ytd_fpl,
+                "ytd_camera": ytd_cam,
+                "by_month": by_month,
+            }
+        )
+
+    # Sắp xếp chi nhánh giảm dần theo Gross Internet CNQL lũy kế
+    cnql_summary_rows.sort(
+        key=lambda r: (-int(r["ytd_gross_internet"]), _branch_sort_num(r["branch_code"], r["branch_display"]))
+    )
+
+    periods = ["Y2026"] + [f"T{m}" for m in range(1, cnql_month + 1)]
+    series_by_period: Dict[str, Dict[str, List[int]]] = {
+        "Y2026": {
+            "gross_internet": [int(r["ytd_gross_internet"]) for r in cnql_summary_rows],
+            "gross_fpt_play": [int(r["ytd_gross_fpt_play"]) for r in cnql_summary_rows],
+            "camera": [int(r["ytd_camera"]) for r in cnql_summary_rows],
+        }
+    }
+    for m in range(1, cnql_month + 1):
+        mk = f"T{m}"
+        series_by_period[mk] = {
+            "gross_internet": [int(r["by_month"][mk]["gross_internet"]) for r in cnql_summary_rows],
+            "gross_fpt_play": [int(r["by_month"][mk]["gross_fpt_play"]) for r in cnql_summary_rows],
+            "camera": [int(r["by_month"][mk]["camera"]) for r in cnql_summary_rows],
+        }
+
+    cnql_totals = {
+        "branch_code": "TỔNG HCM",
+        "branch_display": "HCM",
+        "ytd_gross_internet": sum(r["ytd_gross_internet"] for r in cnql_summary_rows),
+        "ytd_gross_fpt_play": sum(r["ytd_gross_fpt_play"] for r in cnql_summary_rows),
+        "ytd_camera": sum(r["ytd_camera"] for r in cnql_summary_rows),
+    }
+
+    payload["ytd_month"] = max_ytd_month
+    payload["table5_chart"] = {
+        "ytd_month": cnql_month,
+        "labels": [r["branch_display"] for r in cnql_summary_rows],
+        "branch_codes": [r["branch_code"] for r in cnql_summary_rows],
+        "periods": periods,
+        "series_by_period": series_by_period,
+        "rows": cnql_summary_rows,
+        "totals": cnql_totals,
+    }
+    return payload

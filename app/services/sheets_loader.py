@@ -63,6 +63,9 @@ class LoadedDataset:
     loaded_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     warnings: List[str] = field(default_factory=list)
     error_message: Optional[str] = None
+    cn_result_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    cn_plan_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    cnql_pttb_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 def strip_accents(text: str) -> str:
@@ -91,15 +94,15 @@ def normalize_code(value: Any) -> str:
 
 
 def normalize_branch_code(value: Any) -> str:
-    """Chuẩn hóa mã chi nhánh: quy đổi HCM_01..HCM_16 -> SG01..SG16, HCM_TCDT -> TCDT."""
+    """Chuẩn hóa mã chi nhánh: quy đổi HCM_01/HCM-1..HCM-16 -> SG01..SG16, HCM_TCDT/HCM-TCDT -> TCDT."""
     code = normalize_code(value)
     if not code:
         return ""
-    if code == "HCM_TCDT":
+    if code in {"HCM_TCDT", "HCM-TCDT", "HCMTCDT"}:
         return "TCDT"
-    match_hcm = re.match(r"^HCM_(\d{2})$", code)
+    match_hcm = re.match(r"^HCM[-_]?(\d{1,2})$", code)
     if match_hcm:
-        return f"SG{match_hcm.group(1)}"
+        return f"SG{int(match_hcm.group(1)):02d}"
     return code
 
 
@@ -783,6 +786,133 @@ def rows_to_dataframe(values: List[List[Any]]) -> pd.DataFrame:
     return pd.DataFrame(padded, columns=headers)
 
 
+_MONTH_COLS_2026 = [f"T{m}" for m in range(1, 13)]
+
+
+def parse_2026_number(value: Any) -> Optional[int]:
+    """Parse số liệu trên các sheet Kết Quả / Kế hoạch / CNQL 2026.
+
+    Google Sheet đặt locale vi_VN nên số nhập theo dạng Mỹ (2,506; 1,42; 10,8)
+    bị hiểu dấu phẩy là thập phân; cần nhân 1.000 khi có phần thập phân để khôi phục
+    đúng số nguyên (VD: '1,42' -> 1420, '2,506' -> 2506, '193' -> 193, '-' -> None).
+    """
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    if isinstance(value, (int, float)):
+        fval = float(value)
+        if fval != int(fval):
+            return int(round(fval * 1000.0))
+        return int(fval)
+
+    text = str(value).strip()
+    if not text or text in {"-", "--", "—", "N/A", "nan", "None", "#N/A"}:
+        return None
+    text = text.replace(" ", "")
+
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            # 1.234,56 -> số VN thật
+            text = text.replace(".", "").replace(",", ".")
+            return int(round(float(text)))
+        # 1,234.56 -> US
+        text = text.replace(",", "")
+        return int(round(float(text)))
+
+    if "," in text:
+        after = text.split(",", 1)[1]
+        if 1 <= len(after) <= 3:
+            return int(round(float(text.replace(",", ".")) * 1000.0))
+        return int(round(float(text.replace(",", ""))))
+
+    if "." in text:
+        after = text.split(".", 1)[1]
+        if 1 <= len(after) <= 3:
+            return int(round(float(text) * 1000.0))
+        return int(round(float(text.replace(".", ""))))
+
+    try:
+        return int(round(float(text)))
+    except ValueError:
+        return None
+
+
+def parse_multi_section_2026_sheet(rows: List[List[Any]]) -> Dict[str, Dict[str, Any]]:
+    """Đọc các bảng xếp dọc (Gross/Rời mạng/Net/Camera) trong gid=495710582, 476746333, 102241602."""
+    sections: Dict[str, Dict[str, Any]] = {}
+    if not rows:
+        return sections
+
+    idx = 0
+    total_rows = len(rows)
+    while idx < total_rows:
+        row = rows[idx]
+        first_cell = str(row[0]).strip() if len(row) > 0 and row[0] is not None else ""
+        # Tìm hàng tiêu đề cột: 'Chi nhánh' | 'T1' .. 'T12'
+        if normalize_key(first_cell) == "chi nhanh" and len(row) >= 13:
+            # Tên bảng thường nằm ở dòng ngay phía trên (cột B hoặc ô khác rỗng đầu tiên)
+            section_title = ""
+            if idx > 0:
+                prev_row = rows[idx - 1]
+                for cell in prev_row:
+                    txt = str(cell).strip() if cell is not None else ""
+                    if txt:
+                        section_title = txt
+                        break
+            if not section_title:
+                section_title = f"Section_{idx}"
+
+            # Ánh xạ cột T1..T12 -> chỉ số cột
+            col_map: Dict[str, int] = {}
+            for col_i, h in enumerate(row):
+                h_norm = str(h).strip().upper() if h is not None else ""
+                if re.match(r"^T([1-9]|1[0-2])$", h_norm):
+                    col_map[h_norm] = col_i
+
+            parsed_branches: List[Dict[str, Any]] = []
+            parsed_total: Optional[Dict[str, Any]] = None
+
+            r_idx = idx + 1
+            while r_idx < total_rows:
+                d_row = rows[r_idx]
+                b_raw = str(d_row[0]).strip() if len(d_row) > 0 and d_row[0] is not None else ""
+                if not b_raw:
+                    break
+                b_norm = normalize_key(b_raw)
+                if b_norm == "chi nhanh":
+                    break
+
+                months: Dict[str, Optional[int]] = {}
+                for m_name in _MONTH_COLS_2026:
+                    c_i = col_map.get(m_name)
+                    raw_val = d_row[c_i] if c_i is not None and c_i < len(d_row) else None
+                    months[m_name] = parse_2026_number(raw_val)
+
+                y_sum = sum(v for v in months.values() if v is not None)
+                entry = {
+                    "branch_display": b_raw,
+                    "branch_code": normalize_branch_code(b_raw),
+                    "months": months,
+                    "y2026": y_sum,
+                }
+                if b_raw.strip().upper() == "HCM":
+                    parsed_total = entry
+                else:
+                    parsed_branches.append(entry)
+                r_idx += 1
+
+            sec_key = normalize_key(section_title)
+            sections[sec_key] = {
+                "title": section_title,
+                "rows": parsed_branches,
+                "total": parsed_total,
+            }
+            idx = r_idx
+            continue
+        idx += 1
+
+    return sections
+
+
 class GoogleSheetsLoader:
     """Trình đọc dữ liệu Google Sheets hỗ trợ Service Account, CSV public và Demo."""
 
@@ -879,6 +1009,41 @@ class GoogleSheetsLoader:
         raw = generate_demo_raw_tables()
         raw_int = self._apply_staged_overlay(raw["sales_int"], "INT", warnings)
         raw_fpl = self._apply_staged_overlay(raw["sales_fpl"], "FPL", warnings)
+        demo_branches = ["HCM-1", "HCM-2", "HCM-3", "HCM-4"]
+        demo_res_rows: List[List[Any]] = []
+        demo_plan_rows: List[List[Any]] = []
+        demo_cnql_rows: List[List[Any]] = []
+        headers = ["Chi nhánh"] + _MONTH_COLS_2026 + ["Y2026"]
+
+        for sec_idx, title in enumerate(
+            [
+                "Gross Internet (CN bán)",
+                "Rời mạng Internet (CNQL)",
+                "Net Internet (CN bán)",
+                "Camera (thiết bị) theo CN bán",
+            ]
+        ):
+            demo_res_rows.extend([["", title], headers])
+            demo_plan_rows.extend([["", title], headers])
+            for b_i, b_name in enumerate(demo_branches):
+                if title.startswith("Rời mạng") and b_name == "HCM-TCDT":
+                    continue
+                base_plan = (1200 - b_i * 150) if sec_idx != 1 else (600 - b_i * 60)
+                plans = [base_plan + ((m * 17) % 80) for m in range(1, 13)]
+                actuals = [int(round(p * (1.06 if (b_i + m) % 2 == 0 else 0.92))) for m, p in enumerate(plans[:11], start=1)] + ["-"]
+                demo_plan_rows.append([b_name] + [str(v) for v in plans] + [str(sum(plans))])
+                demo_res_rows.append([b_name] + [str(v) for v in actuals] + [str(sum(x for x in actuals[:-1] if isinstance(x, int)))])
+
+        for title in [
+            "Gross Internet CNQL",
+            "Gross FPT Play theo Hợp đồng CNQL",
+            "Camera (thiết bị) CNQL",
+        ]:
+            demo_cnql_rows.extend([["", title], headers])
+            for b_i, b_name in enumerate(demo_branches):
+                vals = [900 - b_i * 110 + (m * 11) for m in range(1, 12)] + ["-"]
+                demo_cnql_rows.append([b_name] + [str(v) for v in vals] + [str(sum(x for x in vals[:-1] if isinstance(x, int)))])
+
         return LoadedDataset(
             plan_summary=normalize_plan_summary(raw["plan_summary"]),
             saleman_plan=normalize_saleman_plan(raw["saleman_plan"]),
@@ -889,6 +1054,9 @@ class GoogleSheetsLoader:
             is_demo=True,
             spreadsheet_id=self.settings.google_spreadsheet_id,
             warnings=warnings,
+            cn_result_2026=parse_multi_section_2026_sheet(demo_res_rows),
+            cn_plan_2026=parse_multi_section_2026_sheet(demo_plan_rows),
+            cnql_pttb_2026=parse_multi_section_2026_sheet(demo_cnql_rows),
         )
 
     def _load_via_service_account(self, warnings: List[str]) -> LoadedDataset:
@@ -931,6 +1099,17 @@ class GoogleSheetsLoader:
         raw_fpl = _read_by_gid(self.settings.gid_sales_fpl, "Kết quả bán hàng FPL")
         raw_prov = _read_by_gid(self.settings.gid_province_map, "Bảng mã tỉnh")
 
+        def _read_sections_by_gid(gid: str, label: str) -> Dict[str, Dict[str, Any]]:
+            ws = by_gid.get(str(gid))
+            if ws is None:
+                warnings.append(f"Không tìm thấy tab {label} (gid={gid}) trong Google Sheet.")
+                return {}
+            return parse_multi_section_2026_sheet(ws.get_all_values())
+
+        cn_result_2026 = _read_sections_by_gid(self.settings.gid_cn_result, "Kết Quả CN Bán 2026")
+        cn_plan_2026 = _read_sections_by_gid(self.settings.gid_cn_plan, "Kế hoạch CN 2026")
+        cnql_pttb_2026 = _read_sections_by_gid(self.settings.gid_cnql_pttb, "PTTB theo CNQL 2026")
+
         # Đọc toàn bộ các sheet chi nhánh (SG01, SG02..., TCDT/TCĐT, hoặc HCM_01...)
         saleman_frames: List[pd.DataFrame] = []
         target_branches = {normalize_code(b) for b in self.settings.branch_sheet_list}
@@ -961,6 +1140,9 @@ class GoogleSheetsLoader:
             is_demo=False,
             spreadsheet_id=self.settings.google_spreadsheet_id,
             warnings=warnings,
+            cn_result_2026=cn_result_2026,
+            cn_plan_2026=cn_plan_2026,
+            cnql_pttb_2026=cnql_pttb_2026,
         )
 
     def _load_via_public_csv(self, warnings: List[str]) -> LoadedDataset:
@@ -970,7 +1152,7 @@ class GoogleSheetsLoader:
             f"{self.settings.google_spreadsheet_id}/export?format=csv&gid="
         )
 
-        def _fetch_csv(gid: str, label: str) -> pd.DataFrame:
+        def _fetch_csv_rows(gid: str, label: str) -> List[List[str]]:
             url = f"{base_url}{gid}"
             with httpx.Client(follow_redirects=True, timeout=30.0) as client:
                 resp = client.get(url)
@@ -981,13 +1163,26 @@ class GoogleSheetsLoader:
                 raise PermissionError(
                     f"Tab '{label}' (gid={gid}) trả về trang HTML đăng nhập thay vì CSV."
                 )
-            parsed_rows = list(csv.reader(io.StringIO(resp.text)))
-            return rows_to_dataframe(parsed_rows)
+            return list(csv.reader(io.StringIO(resp.text)))
+
+        def _fetch_csv(gid: str, label: str) -> pd.DataFrame:
+            return rows_to_dataframe(_fetch_csv_rows(gid, label))
 
         raw_plan = _fetch_csv(self.settings.gid_plan_summary, "Tổng hợp kế hoạch")
         raw_int = _fetch_csv(self.settings.gid_sales_int, "Kết quả bán hàng INT")
         raw_fpl = _fetch_csv(self.settings.gid_sales_fpl, "Kết quả bán hàng FPL")
         raw_prov = _fetch_csv(self.settings.gid_province_map, "Bảng mã tỉnh")
+
+        def _fetch_sections_safe(gid: str, label: str) -> Dict[str, Dict[str, Any]]:
+            try:
+                return parse_multi_section_2026_sheet(_fetch_csv_rows(gid, label))
+            except Exception as exc:
+                warnings.append(f"Không đọc được tab '{label}' (gid={gid}): {exc}")
+                return {}
+
+        cn_result_2026 = _fetch_sections_safe(self.settings.gid_cn_result, "Kết Quả CN Bán 2026")
+        cn_plan_2026 = _fetch_sections_safe(self.settings.gid_cn_plan, "Kế hoạch CN 2026")
+        cnql_pttb_2026 = _fetch_sections_safe(self.settings.gid_cnql_pttb, "PTTB theo CNQL 2026")
 
         saleman_frames: List[pd.DataFrame] = []
         branch_gids = dict(self.settings.branch_sheet_gid_map)
@@ -1044,4 +1239,7 @@ class GoogleSheetsLoader:
             is_demo=False,
             spreadsheet_id=self.settings.google_spreadsheet_id,
             warnings=warnings,
+            cn_result_2026=cn_result_2026,
+            cn_plan_2026=cn_plan_2026,
+            cnql_pttb_2026=cnql_pttb_2026,
         )

@@ -107,9 +107,53 @@ function businessDashboard(initialAuth = {}) {
     },
     pkdTables: {},
     salemanTables: {},
+    cn2026Data: {},
+    cn2026ChartPeriod: 'Y2026',
+    cn2026TablesMeta: [
+      {
+        stateId: 'cn1',
+        dataKey: 'table1',
+        exportKey: 'cn2026_table1',
+        num: 1,
+        shortTitle: 'Gross Internet (CN Bán)',
+        title: 'Kết Quả Gross Internet (CN Bán)',
+        desc: 'Số liệu Thực hiện (gid=495710582) so với Kế hoạch (gid=476746333). Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+        inverse: false,
+      },
+      {
+        stateId: 'cn2',
+        dataKey: 'table2',
+        exportKey: 'cn2026_table2',
+        num: 2,
+        shortTitle: 'Rời mạng Internet (CNQL)',
+        title: 'Kết Quả Rời mạng Internet (CNQL)',
+        desc: 'Số liệu Rời mạng thực hiện vs Kế hoạch (CNQL). ≥100% đỏ, <100% xanh lá • Hạng 1 thấp nhất.',
+        inverse: true,
+      },
+      {
+        stateId: 'cn3',
+        dataKey: 'table3',
+        exportKey: 'cn2026_table3',
+        num: 3,
+        shortTitle: 'Net Internet (CN Bán)',
+        title: 'Kết Quả Net Internet (CN Bán)',
+        desc: 'Số liệu Net Internet (CN Bán) so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+        inverse: false,
+      },
+      {
+        stateId: 'cn4',
+        dataKey: 'table4',
+        exportKey: 'cn2026_table4',
+        num: 4,
+        shortTitle: 'Camera (thiết bị) theo CN bán',
+        title: 'Kết Quả Camera (thiết bị) theo CN bán',
+        desc: 'Số liệu Camera (thiết bị) theo CN bán so với Kế hoạch. Hoàn thành ≥100% xanh lá, <100% đỏ • Hạng 1 cao nhất.',
+        inverse: false,
+      },
+    ],
     chartsData: {},
 
-    // Trạng thái sort / search / phân trang độc lập cho từng bảng (9 bảng)
+    // Trạng thái sort / search / phân trang độc lập cho từng bảng
     tableState: {
       pkd1: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
       pkd2: { search: '', sortKey: 'branch_code', sortDir: 'asc', page: 1, pageSize: 500 },
@@ -120,6 +164,10 @@ function businessDashboard(initialAuth = {}) {
       sm3: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
       sm4: { search: '', sortKey: 'total_revenue', sortDir: 'desc', page: 1, pageSize: 25 },
       sm5: { search: '', sortKey: 'total_pttb', sortDir: 'desc', page: 1, pageSize: 25 },
+      cn1: { search: '', sortKey: 'rank', sortDir: 'asc', page: 1, pageSize: 100 },
+      cn2: { search: '', sortKey: 'rank', sortDir: 'asc', page: 1, pageSize: 100 },
+      cn3: { search: '', sortKey: 'rank', sortDir: 'asc', page: 1, pageSize: 100 },
+      cn4: { search: '', sortKey: 'rank', sortDir: 'asc', page: 1, pageSize: 100 },
     },
 
     // =========================================================================
@@ -252,6 +300,11 @@ function businessDashboard(initialAuth = {}) {
         this.kpi = data.kpi || this.kpi;
         this.pkdTables = data.pkd_tables || {};
         this.salemanTables = data.saleman_tables || {};
+        this.cn2026Data = data.cn2026 || {};
+        const validPeriods = this.cn2026Data?.table5_chart?.periods || ['Y2026'];
+        if (!validPeriods.includes(this.cn2026ChartPeriod)) {
+          this.cn2026ChartPeriod = 'Y2026';
+        }
         this.chartsData = data.charts || {};
         this.status = data.status || this.status;
 
@@ -551,6 +604,7 @@ function businessDashboard(initialAuth = {}) {
         list = list.filter((r) => {
           const hay = [
             r.branch_code,
+            r.branch_display,
             r.pkd_code,
             r.saleman_name,
             r.seniority,
@@ -717,8 +771,10 @@ function businessDashboard(initialAuth = {}) {
           this.renderDailyLineChart();
           this.renderHcmProvinceChart();
           this.renderContractStatusChart();
-        } else {
+        } else if (this.activeTab === 'saleman') {
           this.renderTopSalemenChart();
+        } else if (this.activeTab === 'cn2026') {
+          this.renderCnqlChart();
         }
       };
 
@@ -956,6 +1012,128 @@ function businessDashboard(initialAuth = {}) {
       });
     },
 
+    setCn2026ChartPeriod(period) {
+      this.cn2026ChartPeriod = period || 'Y2026';
+      this.$nextTick(() => this.renderCnqlChart());
+    },
+
+    getCnqlCellValue(row, metric) {
+      if (!row) return 0;
+      const p = this.cn2026ChartPeriod || 'Y2026';
+      if (p === 'Y2026') {
+        if (metric === 'gross_internet') return Number(row.ytd_gross_internet || 0);
+        if (metric === 'gross_fpt_play') return Number(row.ytd_gross_fpt_play || 0);
+        return Number(row.ytd_camera || 0);
+      }
+      return Number(row.by_month?.[p]?.[metric] || 0);
+    },
+
+    getCnqlPeriodTotal(metric) {
+      const rows = this.cn2026Data?.table5_chart?.rows || [];
+      return rows.reduce((sum, r) => sum + this.getCnqlCellValue(r, metric), 0);
+    },
+
+    renderCnqlChart() {
+      const ctx = document.getElementById('chartCnql2026');
+      const chartData = this.cn2026Data?.table5_chart;
+      if (!ctx || !chartData) return;
+      this.destroyChart('cnql2026');
+
+      const period = this.cn2026ChartPeriod || 'Y2026';
+      const s = chartData.series_by_period?.[period] || chartData.series_by_period?.Y2026 || {};
+      const labels = Array.from(chartData.labels || []);
+      const intValues = Array.from(s.gross_internet || []).map((v) => Number(v || 0));
+      const fplValues = Array.from(s.gross_fpt_play || []).map((v) => Number(v || 0));
+      const camValues = Array.from(s.camera || []).map((v) => Number(v || 0));
+
+      const cnqlValueLabelPlugin = {
+        id: 'cnqlValueLabels',
+        afterDatasetsDraw(chart) {
+          const { ctx: c } = chart;
+          const colors = ['#0F2A5F', '#0369A1', '#C2410C'];
+          c.save();
+          c.font = '700 10px "Be Vietnam Pro", system-ui, sans-serif';
+          c.textAlign = 'left';
+          c.textBaseline = 'middle';
+          chart.data.datasets.forEach((ds, dsIdx) => {
+            const meta = chart.getDatasetMeta(dsIdx);
+            if (!meta || meta.hidden) return;
+            const vals = ds.data || [];
+            meta.data.forEach((bar, idx) => {
+              const val = vals[idx];
+              if (val === undefined || val === null) return;
+              const text = Number(val).toLocaleString('vi-VN');
+              const x = bar.x + 5;
+              const y = bar.y;
+              c.lineWidth = 3;
+              c.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+              c.strokeText(text, x, y);
+              c.fillStyle = colors[dsIdx] || '#0F2A5F';
+              c.fillText(text, x, y);
+            });
+          });
+          c.restore();
+        },
+      };
+
+      _chartInstances.cnql2026 = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Gross Internet CNQL',
+              data: intValues,
+              backgroundColor: 'rgba(15, 42, 95, 0.88)',
+              borderRadius: 4,
+              barPercentage: 0.85,
+              categoryPercentage: 0.8,
+            },
+            {
+              label: 'Gross FPT Play theo HĐ CNQL',
+              data: fplValues,
+              backgroundColor: 'rgba(2, 132, 199, 0.85)',
+              borderRadius: 4,
+              barPercentage: 0.85,
+              categoryPercentage: 0.8,
+            },
+            {
+              label: 'Camera (thiết bị) CNQL',
+              data: camValues,
+              backgroundColor: 'rgba(249, 115, 22, 0.85)',
+              borderRadius: 4,
+              barPercentage: 0.85,
+              categoryPercentage: 0.8,
+            },
+          ],
+        },
+        plugins: [cnqlValueLabelPlugin],
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: { padding: { right: 56 } },
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+            tooltip: {
+              callbacks: {
+                label: (item) => `${item.dataset.label}: ${Number(item.raw || 0).toLocaleString('vi-VN')}`,
+              },
+            },
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grace: '10%',
+              grid: { color: '#f1f5f9' },
+              ticks: { callback: (v) => Number(v).toLocaleString('vi-VN') },
+            },
+            y: { grid: { display: false }, ticks: { font: { size: 11, weight: '600' } } },
+          },
+        },
+      });
+    },
+
     // =========================================================================
     // ĐỊNH DẠNG SỐ, NGÀY, TIỀN VNĐ & MÀU PROGRESS BAR
     // =========================================================================
@@ -1061,6 +1239,42 @@ function businessDashboard(initialAuth = {}) {
       if (r >= 100) return 'text-positive-700';
       if (r >= 70) return 'text-accent-600';
       return 'text-rose-500';
+    },
+
+    fmtOptionalPct(val) {
+      if (val === null || val === undefined || val === '') return '—';
+      const num = Number(val);
+      if (Number.isNaN(num)) return '—';
+      return num.toFixed(1) + '%';
+    },
+
+    // Quy tắc màu Tab Kết Quả CN 2026:
+    // - Bảng 1, 3, 4: >=100% xanh lá, <100% đỏ
+    // - Bảng 2 (Rời mạng CNQL): >=100% đỏ, <100% xanh lá
+    cn2026RateBadgeClass(rate, isInverse = false) {
+      if (rate === null || rate === undefined || rate === '') {
+        return 'bg-slate-100 text-slate-400';
+      }
+      const r = Number(rate);
+      if (Number.isNaN(r)) return 'bg-slate-100 text-slate-400';
+      const isGood = isInverse ? r < 100 : r >= 100;
+      return isGood ? 'bg-positive-100 text-positive-700' : 'bg-rose-100 text-rose-600';
+    },
+
+    cn2026RateBarClass(rate, isInverse = false) {
+      if (rate === null || rate === undefined || rate === '') return 'bg-slate-200';
+      const r = Number(rate);
+      if (Number.isNaN(r)) return 'bg-slate-200';
+      const isGood = isInverse ? r < 100 : r >= 100;
+      return isGood ? 'bg-positive-500' : 'bg-rose-500';
+    },
+
+    cn2026RateTextClass(rate, isInverse = false) {
+      if (rate === null || rate === undefined || rate === '') return 'text-slate-400';
+      const r = Number(rate);
+      if (Number.isNaN(r)) return 'text-slate-400';
+      const isGood = isInverse ? r < 100 : r >= 100;
+      return isGood ? 'text-positive-700' : 'text-rose-600';
     },
   };
 }

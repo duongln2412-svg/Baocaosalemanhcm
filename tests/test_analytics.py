@@ -979,3 +979,167 @@ def test_mom_same_period_previous_month_comparisons() -> None:
     # 4. Xuất Excel chứa đầy đủ các cột cùng kỳ mới
     xlsx_data = export_excel_bytes(payload, table_key="all")
     assert len(xlsx_data) > 2000
+
+
+def test_cn2026_results_plan_ranking_and_cnql_chart():
+    """Kiểm tra Tab Kết Quả CN 2026: parse số liệu 2026, Bảng 1–4 xếp hạng đúng quy tắc & Table 5 CNQL + Excel."""
+    import io
+    import openpyxl
+    from app.services.sheets_loader import parse_2026_number, parse_multi_section_2026_sheet
+
+    # 1. Parse số liệu kiểu vi_VN của sheet 2026
+    assert parse_2026_number("2,506") == 2506
+    assert parse_2026_number("1,42") == 1420
+    assert parse_2026_number("8,7") == 8700
+    assert parse_2026_number("190") == 190
+    assert parse_2026_number("-") is None
+    assert parse_2026_number("") is None
+
+    def _make_grid(sections):
+        rows = []
+        for title, items in sections:
+            rows.append(["", title] + [""] * 12)
+            rows.append(["Chi nhánh"] + [f"T{m}" for m in range(1, 13)] + ["Y2026"])
+            for label, vals in items:
+                rows.append([label] + vals)
+            rows.append([""] * 14)
+        return rows
+
+    # Mock sheet gid=495710582 (Thực hiện T1, T2 có số; T3..T12 là "-")
+    res_df = _make_grid([
+        ("Gross Internet (CN bán)", [
+            ("HCM-1", ["120", "130"] + ["-"] * 10 + ["250"]),
+            ("HCM-2", ["80", "90"] + ["-"] * 10 + ["170"]),
+            ("HCM-TCDT", ["10", "15"] + ["-"] * 10 + ["25"]),
+            ("HCM", ["210", "235"] + ["-"] * 10 + ["445"]),
+        ]),
+        ("Rời mạng Internet (CNQL)", [
+            ("HCM-1", ["60", "60"] + ["-"] * 10 + ["120"]),   # Plan T1+T2=100 -> 120% (cao hơn -> hạng 2)
+            ("HCM-2", ["40", "40"] + ["-"] * 10 + ["80"]),    # Plan T1+T2=100 -> 80% (thấp nhất -> hạng 1)
+            ("HCM", ["100", "100"] + ["-"] * 10 + ["200"]),
+        ]),
+        ("Net Internet (CN bán)", [
+            ("HCM-1", ["60", "70"] + ["-"] * 10 + ["130"]),
+            ("HCM-2", ["40", "50"] + ["-"] * 10 + ["90"]),
+            ("HCM", ["100", "120"] + ["-"] * 10 + ["220"]),
+        ]),
+        ("Camera (thiết bị) theo CN bán", [
+            ("HCM-1", ["50", "55"] + ["-"] * 10 + ["105"]),
+            ("HCM-2", ["60", "60"] + ["-"] * 10 + ["120"]),
+            ("HCM", ["110", "115"] + ["-"] * 10 + ["225"]),
+        ]),
+    ])
+
+    # Mock sheet gid=476746333 (Kế hoạch đủ 12 tháng T1..T12)
+    plan_df = _make_grid([
+        ("Gross Internet (CN bán)", [
+            ("HCM-1", ["100"] * 12 + ["1,200"]),  # YTD 250 / 200 = 125.0%
+            ("HCM-2", ["100"] * 12 + ["1,200"]),  # YTD 170 / 200 = 85.0%
+            ("HCM", ["200"] * 12 + ["2,400"]),
+        ]),
+        ("Rời mạng Internet (CNQL)", [
+            ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 120 / 100 = 120.0%
+            ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 80 / 100 = 80.0%
+            ("HCM", ["100"] * 12 + ["1,200"]),
+        ]),
+        ("Net Internet (CN bán)", [
+            ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 130 / 100 = 130.0%
+            ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 90 / 100 = 90.0%
+            ("HCM", ["100"] * 12 + ["1,200"]),
+        ]),
+        ("Camera (thiết bị) theo CN bán", [
+            ("HCM-1", ["50"] * 12 + ["600"]),     # YTD 105 / 100 = 105.0%
+            ("HCM-2", ["50"] * 12 + ["600"]),     # YTD 120 / 100 = 120.0% -> Hạng 1
+            ("HCM", ["100"] * 12 + ["1,200"]),
+        ]),
+    ])
+
+    # Mock sheet gid=102241602 (PTTB CNQL)
+    cnql_df = _make_grid([
+        ("Gross Internet CNQL", [
+            ("HCM-1", ["120", "130"] + ["-"] * 10 + ["250"]),
+            ("HCM-2", ["80", "90"] + ["-"] * 10 + ["170"]),
+            ("HCM", ["200", "220"] + ["-"] * 10 + ["420"]),
+        ]),
+        ("Gross FPT Play theo Hợp đồng CNQL", [
+            ("HCM-1", ["90", "95"] + ["-"] * 10 + ["185"]),
+            ("HCM-2", ["70", "65"] + ["-"] * 10 + ["135"]),
+            ("HCM", ["160", "160"] + ["-"] * 10 + ["320"]),
+        ]),
+        ("Camera (thiết bị) CNQL", [
+            ("HCM-1", ["50", "55"] + ["-"] * 10 + ["105"]),
+            ("HCM-2", ["60", "60"] + ["-"] * 10 + ["120"]),
+            ("HCM", ["110", "115"] + ["-"] * 10 + ["225"]),
+        ]),
+    ])
+
+    base_ds = GoogleSheetsLoader(Settings(data_source_mode="demo"))._load_demo([])
+    ds = LoadedDataset(
+        plan_summary=base_ds.plan_summary,
+        saleman_plan=base_ds.saleman_plan,
+        sales_int=base_ds.sales_int,
+        sales_fpl=base_ds.sales_fpl,
+        province_map=base_ds.province_map,
+        cn_result_2026=parse_multi_section_2026_sheet(res_df),
+        cn_plan_2026=parse_multi_section_2026_sheet(plan_df),
+        cnql_pttb_2026=parse_multi_section_2026_sheet(cnql_df),
+        mode="test",
+    )
+
+    payload = build_dashboard_payload(
+        ds,
+        product="INT",
+        date_from=date(2026, 12, 1),
+        date_to=date(2026, 12, 4),
+    )
+
+    cn = payload.cn2026
+    assert cn["ytd_month"] == 2
+
+    # Table 1: Gross Internet — Hạng 1 là HCM-1 (125.0%), Hạng 2 là HCM-2 (85.0%), HCM-TCDT rank None
+    t1 = cn["table1"]
+    assert t1["is_inverse"] is False
+    assert t1["rows"][0]["branch_display"] == "HCM-1" and t1["rows"][0]["rank"] == 1
+    assert t1["rows"][0]["ytd_rate"] == 125.0
+    assert t1["rows"][0]["year_progress_rate"] == 20.8  # 250 / 1200
+    assert t1["rows"][1]["branch_display"] == "HCM-2" and t1["rows"][1]["rank"] == 2
+    assert t1["rows"][2]["branch_display"] == "HCM-TCDT" and t1["rows"][2]["rank"] is None
+    assert t1["totals"]["ytd_actual"] == 445
+
+    # Table 2: Rời mạng Internet (CNQL) — Đảo ngược: thấp nhất xếp hạng 1
+    t2 = cn["table2"]
+    assert t2["is_inverse"] is True
+    assert t2["rows"][0]["branch_display"] == "HCM-2" and t2["rows"][0]["rank"] == 1
+    assert t2["rows"][0]["ytd_rate"] == 80.0
+    assert t2["rows"][1]["branch_display"] == "HCM-1" and t2["rows"][1]["rank"] == 2
+    assert t2["rows"][1]["ytd_rate"] == 120.0
+
+    # Table 3: Net Internet
+    t3 = cn["table3"]
+    assert t3["rows"][0]["branch_display"] == "HCM-1" and t3["rows"][0]["ytd_rate"] == 130.0
+
+    # Table 4: Camera (thiết bị)
+    t4 = cn["table4"]
+    assert t4["rows"][0]["branch_display"] == "HCM-2" and t4["rows"][0]["rank"] == 1
+    assert t4["rows"][0]["ytd_rate"] == 120.0
+
+    # Table 5: Biểu đồ CNQL
+    c5 = cn["table5_chart"]
+    assert c5["ytd_month"] == 2
+    assert c5["periods"] == ["Y2026", "T1", "T2"]
+    assert c5["labels"] == ["HCM-1", "HCM-2"]
+    assert c5["series_by_period"]["Y2026"]["gross_internet"] == [250, 170]
+    assert c5["series_by_period"]["Y2026"]["gross_fpt_play"] == [185, 135]
+    assert c5["series_by_period"]["Y2026"]["camera"] == [105, 120]
+    assert c5["totals"]["ytd_gross_internet"] == 420
+
+    # Xuất Excel Tab Kết Quả CN 2026
+    xlsx_cn = export_excel_bytes(payload, table_key="cn2026_all")
+    wb = openpyxl.load_workbook(io.BytesIO(xlsx_cn))
+    assert wb.sheetnames == [
+        "CN26_1_GrossINT",
+        "CN26_2_RoiMangINT",
+        "CN26_3_NetINT",
+        "CN26_4_Camera",
+        "CN26_5_PTTB_CNQL",
+    ]

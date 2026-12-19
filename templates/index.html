@@ -27,17 +27,33 @@
 
           <div>
             <div class="flex items-center gap-2">
-              <h1 class="text-lg font-extrabold tracking-tight text-brand-900 sm:text-xl" x-text="activeTab === 'pkd' ? 'Tổng hợp Phòng Kinh Doanh' : 'Chi tiết Saleman'"></h1>
+              <h1
+                class="text-lg font-extrabold tracking-tight text-brand-900 sm:text-xl"
+                x-text="activeTab === 'pkd' ? 'Tổng hợp Phòng Kinh Doanh' : (activeTab === 'saleman' ? 'Chi tiết Saleman' : 'Kết Quả CN 2026')"
+              ></h1>
               <span
+                x-show="activeTab !== 'cn2026'"
                 :class="filters.product === 'INT' ? 'bg-brand-100 text-brand-800' : 'bg-accent-100 text-accent-700'"
                 class="rounded-full px-2.5 py-0.5 text-xs font-bold"
                 x-text="'Sản phẩm ' + filters.product"
               ></span>
+              <span
+                x-show="activeTab === 'cn2026'"
+                class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800"
+              >Năm 2026</span>
             </div>
             <p class="text-xs text-slate-500">
-              Kỳ báo cáo:
-              <strong class="text-slate-700" x-text="fmtDateVN(filters.date_from) + ' – ' + fmtDateVN(filters.date_to)"></strong>
-              • Phạm vi:
+              <span x-show="activeTab !== 'cn2026'">
+                Kỳ báo cáo:
+                <strong class="text-slate-700" x-text="fmtDateVN(filters.date_from) + ' – ' + fmtDateVN(filters.date_to)"></strong>
+                •
+              </span>
+              <span x-show="activeTab === 'cn2026'">
+                Lũy kế năm 2026:
+                <strong class="text-slate-700" x-text="cn2026Data.ytd_month ? ('T1 – T' + cn2026Data.ytd_month) : 'Năm 2026'"></strong>
+                •
+              </span>
+              Phạm vi:
               <strong class="text-slate-700" x-text="filters.branches.length ? filters.branches.join(', ') : 'Tất cả chi nhánh'"></strong>
             </p>
           </div>
@@ -59,6 +75,13 @@
               class="rounded-lg px-3 py-1.5 transition"
             >
               Saleman (5 bảng)
+            </button>
+            <button
+              @click="selectTab('cn2026')"
+              :class="activeTab === 'cn2026' ? 'bg-white text-brand-900 shadow-sm' : 'text-slate-500 hover:text-brand-800'"
+              class="rounded-lg px-3 py-1.5 transition"
+            >
+              Kết Quả CN 2026
             </button>
           </div>
 
@@ -158,8 +181,10 @@
       <!-- Khu vực Upload & Đồng bộ Data INT / Data FPL -->
       {% include "partials/upload_panel.html" %}
 
-      <!-- Hàng 7 thẻ KPI tổng hợp -->
-      {% include "partials/kpi_cards.html" %}
+      <!-- Hàng 7 thẻ KPI tổng hợp (ẩn ở Tab Kết Quả CN 2026) -->
+      <div x-show="activeTab !== 'cn2026'">
+        {% include "partials/kpi_cards.html" %}
+      </div>
 
       <!-- Loading Skeleton overlay nhẹ khi đang lọc -->
       <div x-show="loading && !initialized" class="grid grid-cols-1 gap-4 py-8 text-center text-sm text-slate-500">
@@ -172,6 +197,9 @@
 
       <!-- Tab 2: Chi tiết Saleman (5 table + Top Salemen chart) -->
       {% include "partials/tab_saleman.html" %}
+
+      <!-- Tab 3: Kết Quả CN 2026 (4 table KH/TH + Biểu đồ CNQL) -->
+      {% include "partials/tab_cn2026.html" %}
     </main>
 
     <!-- Footer -->

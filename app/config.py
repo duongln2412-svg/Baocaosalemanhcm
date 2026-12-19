@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     gid_sales_int: str = Field(default="1845055220")
     gid_sales_fpl: str = Field(default="754259086")
     gid_province_map: str = Field(default="269859099")
+    gid_cn_result: str = Field(default="495710582")
+    gid_cn_plan: str = Field(default="476746333")
+    gid_cnql_pttb: str = Field(default="102241602")
 
     branch_sheets: str = Field(
         default="SG01,SG02,SG03,SG04,SG06,SG07,SG08,SG09,SG10,SG11,SG16,TCDT"

@@ -1,0 +1,316 @@
+<!-- ========================================================================
+     TAB 3: KẾT QUẢ CN 2026 (Bảng 1–4 Thực hiện vs Kế hoạch & Xếp hạng + Table 5 Biểu đồ CNQL)
+     ======================================================================== -->
+<div x-show="activeTab === 'cn2026'" x-transition.opacity class="space-y-6">
+
+  <!-- Thẻ tóm tắt nhanh Tab Kết Quả CN 2026 -->
+  <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 animate-fade-up">
+    <template x-for="tbl in cn2026TablesMeta" :key="'kpi_' + tbl.stateId">
+      <div
+        @mousemove="trackSpotlight($event)"
+        class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-4 shadow-card"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-500" x-text="'Bảng ' + tbl.num"></span>
+          <span
+            :class="cn2026RateBadgeClass((cn2026Data[tbl.dataKey]?.totals?.ytd_rate), tbl.inverse)"
+            class="rounded-full px-2.5 py-0.5 text-xs font-bold"
+            x-text="fmtOptionalPct(cn2026Data[tbl.dataKey]?.totals?.ytd_rate)"
+          ></span>
+        </div>
+        <div class="mt-1.5 text-sm font-bold text-brand-900 line-clamp-1" x-text="tbl.shortTitle"></div>
+        <div class="mt-2 flex items-baseline justify-between gap-2">
+          <span class="text-xl font-extrabold text-brand-900" x-text="fmtInt(cn2026Data[tbl.dataKey]?.totals?.ytd_actual || 0)"></span>
+          <span class="text-xs text-slate-500">
+            KH lũy kế: <strong class="text-slate-700" x-text="fmtInt(cn2026Data[tbl.dataKey]?.totals?.ytd_plan || 0)"></strong>
+          </span>
+        </div>
+        <div class="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+          <span x-text="'KH cả năm: ' + fmtInt(cn2026Data[tbl.dataKey]?.totals?.year_plan || 0)"></span>
+          <span class="font-semibold text-brand-700" x-text="'Tiến độ năm: ' + fmtOptionalPct(cn2026Data[tbl.dataKey]?.totals?.year_progress_rate)"></span>
+        </div>
+      </div>
+    </template>
+  </section>
+
+  <!-- ====================================================================
+       TABLES 1–4: KẾT QUẢ THỰC HIỆN VS KẾ HOẠCH 2026 & XẾP HẠNG CHI NHÁNH
+       ==================================================================== -->
+  <template x-for="tbl in cn2026TablesMeta" :key="tbl.stateId">
+    <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+      <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white" x-text="tbl.num"></span>
+            <h2 class="text-base font-bold text-brand-900" x-text="tbl.title"></h2>
+            <span
+              class="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-800"
+              x-text="cn2026Data[tbl.dataKey]?.ytd_month ? ('Lũy kế T1–T' + cn2026Data[tbl.dataKey].ytd_month) : 'Năm 2026'"
+            ></span>
+            <span
+              :class="tbl.inverse ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-positive-50 text-positive-700 border border-positive-200'"
+              class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+              x-text="tbl.inverse ? 'Rời mạng: <100% Xanh | ≥100% Đỏ • Hạng 1 thấp nhất' : 'PTTB: ≥100% Xanh | <100% Đỏ • Hạng 1 cao nhất'"
+            ></span>
+          </div>
+          <p class="mt-0.5 text-xs text-slate-500" x-text="tbl.desc"></p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative">
+            <input
+              type="text"
+              x-model="tableState[tbl.stateId].search"
+              placeholder="Tìm chi nhánh (HCM-1, SG01...)"
+              class="w-48 rounded-xl border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-700 focus:border-brand-500 focus:bg-white focus:outline-none"
+            />
+            <svg class="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+            </svg>
+          </div>
+          <template x-if="auth.is_admin">
+            <div class="inline-flex items-center gap-2">
+              <button @click="exportFile('excel', tbl.exportKey)" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+              <button @click="exportFile('csv', tbl.exportKey)" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div class="table-scroll-container">
+        <table class="report-table text-xs">
+          <thead>
+            <tr>
+              <th @click="toggleSort(tbl.stateId, 'rank')" class="sticky-col-1 w-[82px] cursor-pointer px-3 py-3 text-center">
+                Hạng <span x-text="sortIcon(tbl.stateId, 'rank')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'branch_display')" class="sticky-col-2 min-w-[118px] cursor-pointer px-3 py-3 text-left">
+                Chi nhánh <span x-text="sortIcon(tbl.stateId, 'branch_display')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'ytd_actual')" class="cursor-pointer px-3 py-3 text-right whitespace-nowrap">
+                Lũy kế TH <span x-text="sortIcon(tbl.stateId, 'ytd_actual')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'ytd_plan')" class="cursor-pointer px-3 py-3 text-right whitespace-nowrap">
+                Lũy kế KH <span x-text="sortIcon(tbl.stateId, 'ytd_plan')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'ytd_rate')" class="cursor-pointer px-3 py-3 text-center whitespace-nowrap">
+                % HT Lũy kế <span x-text="sortIcon(tbl.stateId, 'ytd_rate')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'year_plan')" class="cursor-pointer px-3 py-3 text-right whitespace-nowrap">
+                KH Năm 2026 <span x-text="sortIcon(tbl.stateId, 'year_plan')"></span>
+              </th>
+              <th @click="toggleSort(tbl.stateId, 'year_progress_rate')" class="cursor-pointer px-3 py-3 text-center whitespace-nowrap">
+                Tiến độ Năm 2026 <span x-text="sortIcon(tbl.stateId, 'year_progress_rate')"></span>
+              </th>
+              <template x-for="m in 12" :key="tbl.stateId + '_head_' + m">
+                <th
+                  @click="toggleSort(tbl.stateId, 'months.T' + m + '.rate')"
+                  class="cursor-pointer px-2.5 py-3 text-center whitespace-nowrap min-w-[92px]"
+                >
+                  <span x-text="'Tháng ' + m"></span>
+                  <span x-text="sortIcon(tbl.stateId, 'months.T' + m + '.rate')"></span>
+                </th>
+              </template>
+            </tr>
+          </thead>
+
+          <tbody>
+            <template x-for="row in getProcessedRows(tbl.stateId, cn2026Data[tbl.dataKey]?.rows || [])" :key="tbl.stateId + '_' + row.branch_code">
+              <tr>
+                <td class="sticky-col-1 px-3 py-2.5 text-center whitespace-nowrap">
+                  <template x-if="row.rank !== null && row.rank !== undefined">
+                    <span
+                      :class="row.rank === 1 ? 'bg-amber-100 text-amber-800 ring-1 ring-amber-300' : (row.rank <= 3 ? 'bg-brand-100 text-brand-800' : 'bg-slate-100 text-slate-700')"
+                      class="inline-flex min-w-[30px] items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-bold"
+                      x-text="'#' + row.rank"
+                    ></span>
+                  </template>
+                  <template x-if="row.rank === null || row.rank === undefined">
+                    <span class="text-slate-400">—</span>
+                  </template>
+                </td>
+                <td class="sticky-col-2 px-3 py-2.5 whitespace-nowrap">
+                  <div class="font-bold text-brand-900" x-text="row.branch_display"></div>
+                  <div class="text-[10px] text-slate-400" x-text="row.branch_code"></div>
+                </td>
+                <td class="px-3 py-2.5 text-right font-bold text-brand-900 whitespace-nowrap" x-text="fmtInt(row.ytd_actual)"></td>
+                <td class="px-3 py-2.5 text-right text-slate-600 whitespace-nowrap" x-text="row.ytd_plan > 0 ? fmtInt(row.ytd_plan) : '—'"></td>
+                <td class="px-3 py-2.5 text-center whitespace-nowrap">
+                  <span
+                    :class="cn2026RateBadgeClass(row.ytd_rate, tbl.inverse)"
+                    class="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    x-text="fmtOptionalPct(row.ytd_rate)"
+                  ></span>
+                </td>
+                <td class="px-3 py-2.5 text-right text-slate-600 whitespace-nowrap" x-text="row.year_plan > 0 ? fmtInt(row.year_plan) : '—'"></td>
+                <td class="px-3 py-2.5 whitespace-nowrap">
+                  <div class="flex items-center justify-center gap-2 min-w-[115px]">
+                    <div class="h-2 w-16 overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        :class="cn2026RateBarClass(row.year_progress_rate, tbl.inverse)"
+                        class="h-full rounded-full transition-all duration-300"
+                        :style="'width:' + Math.min(Number(row.year_progress_rate || 0), 100) + '%'"
+                      ></div>
+                    </div>
+                    <span
+                      :class="cn2026RateTextClass(row.year_progress_rate, tbl.inverse)"
+                      class="text-[11px] font-bold"
+                      x-text="fmtOptionalPct(row.year_progress_rate)"
+                    ></span>
+                  </div>
+                </td>
+                <template x-for="m in 12" :key="tbl.stateId + '_' + row.branch_code + '_T' + m">
+                  <td class="px-2.5 py-2 text-center whitespace-nowrap">
+                    <template x-if="row.months && row.months['T' + m] && row.months['T' + m].actual !== null && row.months['T' + m].actual !== undefined">
+                      <div class="flex flex-col items-center gap-0.5">
+                        <span
+                          :class="cn2026RateBadgeClass(row.months['T' + m].rate, tbl.inverse)"
+                          class="rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+                          x-text="fmtOptionalPct(row.months['T' + m].rate)"
+                        ></span>
+                        <span class="text-[10px] text-slate-500">
+                          <strong class="text-slate-700" x-text="fmtInt(row.months['T' + m].actual)"></strong>
+                          <span x-text="row.months['T' + m].plan !== null && row.months['T' + m].plan !== undefined ? (' / ' + fmtInt(row.months['T' + m].plan)) : ''"></span>
+                        </span>
+                      </div>
+                    </template>
+                    <template x-if="!row.months || !row.months['T' + m] || row.months['T' + m].actual === null || row.months['T' + m].actual === undefined">
+                      <span class="text-slate-300">—</span>
+                    </template>
+                  </td>
+                </template>
+              </tr>
+            </template>
+
+            <tr x-show="(cn2026Data[tbl.dataKey]?.rows || []).length === 0">
+              <td colspan="19" class="px-4 py-8 text-center text-sm text-slate-400">
+                Chưa có dữ liệu cho bảng này trong bộ lọc hiện tại.
+              </td>
+            </tr>
+          </tbody>
+
+          <tfoot x-show="cn2026Data[tbl.dataKey]?.totals">
+            <tr>
+              <td class="sticky-col-1 px-3 py-3 text-center font-bold text-brand-900">—</td>
+              <td class="sticky-col-2 px-3 py-3 font-extrabold text-brand-900" x-text="cn2026Data[tbl.dataKey]?.totals?.branch_display || 'HCM'"></td>
+              <td class="px-3 py-3 text-right font-extrabold text-brand-900 whitespace-nowrap" x-text="fmtInt(cn2026Data[tbl.dataKey]?.totals?.ytd_actual || 0)"></td>
+              <td class="px-3 py-3 text-right font-bold text-slate-700 whitespace-nowrap" x-text="fmtInt(cn2026Data[tbl.dataKey]?.totals?.ytd_plan || 0)"></td>
+              <td class="px-3 py-3 text-center whitespace-nowrap">
+                <span
+                  :class="cn2026RateBadgeClass(cn2026Data[tbl.dataKey]?.totals?.ytd_rate, tbl.inverse)"
+                  class="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                  x-text="fmtOptionalPct(cn2026Data[tbl.dataKey]?.totals?.ytd_rate)"
+                ></span>
+              </td>
+              <td class="px-3 py-3 text-right font-bold text-slate-700 whitespace-nowrap" x-text="fmtInt(cn2026Data[tbl.dataKey]?.totals?.year_plan || 0)"></td>
+              <td class="px-3 py-3 text-center whitespace-nowrap">
+                <span
+                  :class="cn2026RateBadgeClass(cn2026Data[tbl.dataKey]?.totals?.year_progress_rate, tbl.inverse)"
+                  class="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                  x-text="fmtOptionalPct(cn2026Data[tbl.dataKey]?.totals?.year_progress_rate)"
+                ></span>
+              </td>
+              <template x-for="m in 12" :key="tbl.stateId + '_foot_' + m">
+                <td class="px-2.5 py-2.5 text-center whitespace-nowrap">
+                  <template x-if="cn2026Data[tbl.dataKey]?.totals?.months && cn2026Data[tbl.dataKey].totals.months['T' + m]?.actual !== null && cn2026Data[tbl.dataKey].totals.months['T' + m]?.actual !== undefined">
+                    <div class="flex flex-col items-center gap-0.5">
+                      <span
+                        :class="cn2026RateBadgeClass(cn2026Data[tbl.dataKey].totals.months['T' + m].rate, tbl.inverse)"
+                        class="rounded-md px-1.5 py-0.5 text-[11px] font-bold"
+                        x-text="fmtOptionalPct(cn2026Data[tbl.dataKey].totals.months['T' + m].rate)"
+                      ></span>
+                      <span class="text-[10px] text-slate-600">
+                        <strong x-text="fmtInt(cn2026Data[tbl.dataKey].totals.months['T' + m].actual)"></strong>
+                        <span x-text="cn2026Data[tbl.dataKey].totals.months['T' + m].plan !== null && cn2026Data[tbl.dataKey].totals.months['T' + m].plan !== undefined ? (' / ' + fmtInt(cn2026Data[tbl.dataKey].totals.months['T' + m].plan)) : ''"></span>
+                      </span>
+                    </div>
+                  </template>
+                  <template x-if="!cn2026Data[tbl.dataKey]?.totals?.months || cn2026Data[tbl.dataKey].totals.months['T' + m]?.actual === null || cn2026Data[tbl.dataKey].totals.months['T' + m]?.actual === undefined">
+                    <span class="text-slate-300">—</span>
+                  </template>
+                </td>
+              </template>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+  </template>
+
+  <!-- ====================================================================
+       TABLE 5: BIỂU ĐỒ PTTB GROSS INTERNET CNQL, GROSS FPT PLAY THEO HĐ CNQL, CAMERA (THIẾT BỊ) CNQL
+       ==================================================================== -->
+  <section class="rounded-2xl border border-slate-200/90 bg-white shadow-card overflow-hidden animate-fade-up">
+    <div class="flex flex-col gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 via-white to-white px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-brand-900 text-xs font-bold text-white">5</span>
+          <h2 class="text-base font-bold text-brand-900">Biểu đồ PTTB Gross Internet CNQL, Gross FPT Play theo Hợp đồng CNQL, Camera (thiết bị) CNQL</h2>
+        </div>
+        <p class="mt-0.5 text-xs text-slate-500">Dữ liệu PTTB theo CNQL (sheet gid=102241602) theo từng Chi nhánh — hiển thị giá trị trực tiếp trên biểu đồ.</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+          <template x-for="p in (cn2026Data.table5_chart?.periods || ['Y2026'])" :key="'p_' + p">
+            <button
+              type="button"
+              @click="setCn2026ChartPeriod(p)"
+              :class="cn2026ChartPeriod === p ? 'bg-brand-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-brand-900'"
+              class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
+              x-text="p === 'Y2026' ? ('Lũy kế T1–T' + (cn2026Data.table5_chart?.ytd_month || 11)) : p"
+            ></button>
+          </template>
+        </div>
+
+        <template x-if="auth.is_admin">
+          <div class="inline-flex items-center gap-2">
+            <button @click="exportFile('excel', 'cn2026_table5')" class="rounded-xl border border-positive-200 bg-positive-50 px-2.5 py-1.5 text-xs font-semibold text-positive-700 hover:bg-positive-100">Excel</button>
+            <button @click="exportFile('csv', 'cn2026_table5')" class="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">CSV</button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div class="p-5 space-y-5">
+      <div class="relative h-[480px] sm:h-[540px] w-full">
+        <canvas id="chartCnql2026"></canvas>
+      </div>
+
+      <!-- Bảng số liệu đối chiếu chi tiết bên dưới biểu đồ -->
+      <div class="overflow-x-auto rounded-xl border border-slate-200">
+        <table class="report-table text-xs">
+          <thead>
+            <tr>
+              <th class="px-3 py-2.5 text-left">Chi nhánh</th>
+              <th class="px-3 py-2.5 text-left">Mã CN</th>
+              <th class="px-3 py-2.5 text-right">Gross Internet CNQL</th>
+              <th class="px-3 py-2.5 text-right">Gross FPT Play theo HĐ CNQL</th>
+              <th class="px-3 py-2.5 text-right">Camera (thiết bị) CNQL</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="row in (cn2026Data.table5_chart?.rows || [])" :key="'c5_row_' + row.branch_code">
+              <tr>
+                <td class="px-3 py-2 font-bold text-brand-900" x-text="row.branch_display"></td>
+                <td class="px-3 py-2 text-slate-500" x-text="row.branch_code"></td>
+                <td class="px-3 py-2 text-right font-bold text-brand-900" x-text="fmtInt(getCnqlCellValue(row, 'gross_internet'))"></td>
+                <td class="px-3 py-2 text-right font-bold text-sky-700" x-text="fmtInt(getCnqlCellValue(row, 'gross_fpt_play'))"></td>
+                <td class="px-3 py-2 text-right font-bold text-accent-700" x-text="fmtInt(getCnqlCellValue(row, 'camera'))"></td>
+              </tr>
+            </template>
+          </tbody>
+          <tfoot x-show="cn2026Data.table5_chart?.rows?.length">
+            <tr>
+              <td class="px-3 py-2.5 font-extrabold text-brand-900">HCM</td>
+              <td class="px-3 py-2.5 text-brand-700 font-semibold">TỔNG HCM</td>
+              <td class="px-3 py-2.5 text-right font-extrabold text-brand-900" x-text="fmtInt(getCnqlPeriodTotal('gross_internet'))"></td>
+              <td class="px-3 py-2.5 text-right font-extrabold text-sky-700" x-text="fmtInt(getCnqlPeriodTotal('gross_fpt_play'))"></td>
+              <td class="px-3 py-2.5 text-right font-extrabold text-accent-700" x-text="fmtInt(getCnqlPeriodTotal('camera'))"></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>

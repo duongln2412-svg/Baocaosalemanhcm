@@ -410,6 +410,96 @@ def build_table_matrix(
         )
         return "SM_5_GoiDichVu", headers, rows
 
+    if table_key in {"cn2026_table1", "cn2026_table2", "cn2026_table3", "cn2026_table4"}:
+        sub_key = table_key.replace("cn2026_", "")
+        t = (payload.cn2026 or {}).get(sub_key) or {}
+        ytd_m = int(t.get("ytd_month") or 0)
+        sheet_names = {
+            "cn2026_table1": "CN26_1_GrossINT",
+            "cn2026_table2": "CN26_2_RoiMangINT",
+            "cn2026_table3": "CN26_3_NetINT",
+            "cn2026_table4": "CN26_4_Camera",
+        }
+        month_headers: List[str] = []
+        for m in range(1, 13):
+            month_headers.extend([f"T{m} TH", f"T{m} KH", f"T{m} HT (%)"])
+        ytd_label = f"T{ytd_m}" if ytd_m > 0 else "YTD"
+        headers = (
+            [
+                "Hạng",
+                "Chi nhánh",
+                "Mã CN",
+                f"Lũy kế TH (T1-{ytd_label})",
+                f"Lũy kế KH (T1-{ytd_label})",
+                "Tỉ lệ HT Lũy kế (%)",
+                "KH Cả năm 2026",
+                "Tiến độ KH Năm 2026 (%)",
+            ]
+            + month_headers
+        )
+
+        def _cn_row_vals(r: Dict[str, Any], is_total: bool = False) -> List[Any]:
+            m_cells: List[Any] = []
+            months = r.get("months") or {}
+            for m in range(1, 13):
+                cell = months.get(f"T{m}") or {}
+                m_cells.extend(
+                    [
+                        cell.get("actual") if cell.get("actual") is not None else "-",
+                        cell.get("plan") if cell.get("plan") is not None else "-",
+                        cell.get("rate") if cell.get("rate") is not None else "-",
+                    ]
+                )
+            return [
+                "" if is_total else (r.get("rank") if r.get("rank") is not None else "-"),
+                r.get("branch_display", ""),
+                r.get("branch_code", ""),
+                r.get("ytd_actual", 0),
+                r.get("ytd_plan", 0),
+                r.get("ytd_rate") if r.get("ytd_rate") is not None else "-",
+                r.get("year_plan", 0),
+                r.get("year_progress_rate") if r.get("year_progress_rate") is not None else "-",
+            ] + m_cells
+
+        rows = [_cn_row_vals(r) for r in (t.get("rows") or [])]
+        if t.get("totals"):
+            rows.append(_cn_row_vals(t["totals"], is_total=True))
+        return sheet_names[table_key], headers, rows
+
+    if table_key == "cn2026_table5":
+        c5 = (payload.cn2026 or {}).get("table5_chart") or {}
+        ytd_m = int(c5.get("ytd_month") or 0)
+        ytd_label = f"T1-T{ytd_m}" if ytd_m > 0 else "Y2026"
+        headers = [
+            "Chi nhánh",
+            "Mã CN",
+            f"Gross Internet CNQL ({ytd_label})",
+            f"Gross FPT Play HĐ CNQL ({ytd_label})",
+            f"Camera thiết bị CNQL ({ytd_label})",
+        ]
+        rows = [
+            [
+                r.get("branch_display", ""),
+                r.get("branch_code", ""),
+                r.get("ytd_gross_internet", 0),
+                r.get("ytd_gross_fpt_play", 0),
+                r.get("ytd_camera", 0),
+            ]
+            for r in (c5.get("rows") or [])
+        ]
+        tot = c5.get("totals") or {}
+        if tot:
+            rows.append(
+                [
+                    tot.get("branch_display", "HCM"),
+                    tot.get("branch_code", "TỔNG HCM"),
+                    tot.get("ytd_gross_internet", 0),
+                    tot.get("ytd_gross_fpt_play", 0),
+                    tot.get("ytd_camera", 0),
+                ]
+            )
+        return "CN26_5_PTTB_CNQL", headers, rows
+
     raise ValueError(f"Mã bảng xuất không hợp lệ: {table_key}")
 
 
@@ -482,11 +572,16 @@ ALL_TABLE_KEYS = [
     "sm_table3",
     "sm_table4",
     "sm_table5",
+    "cn2026_table1",
+    "cn2026_table2",
+    "cn2026_table3",
+    "cn2026_table4",
+    "cn2026_table5",
 ]
 
 
 def export_excel_bytes(payload: DashboardPayload, table_key: str = "all") -> bytes:
-    """Xuất file Excel (.xlsx) cho toàn bộ 9 bảng hoặc 1 bảng chỉ định."""
+    """Xuất file Excel (.xlsx) cho toàn bộ bảng hoặc 1 bảng chỉ định."""
     wb = Workbook()
     # Xóa sheet mặc định ban đầu
     default_sheet = wb.active
@@ -497,7 +592,9 @@ def export_excel_bytes(payload: DashboardPayload, table_key: str = "all") -> byt
     elif table_key == "pkd_all":
         keys = ALL_TABLE_KEYS[:4]
     elif table_key == "sm_all":
-        keys = ALL_TABLE_KEYS[4:]
+        keys = ALL_TABLE_KEYS[4:9]
+    elif table_key == "cn2026_all":
+        keys = ALL_TABLE_KEYS[9:]
     else:
         keys = [table_key]
 

@@ -141,4 +141,5 @@ class DashboardPayload(BaseModel):
     pkd_tables: Dict[str, Any]
     saleman_tables: Dict[str, Any]
     charts: Dict[str, Any]
+    cn2026: Dict[str, Any] = Field(default_factory=dict)
     status: DataSourceStatus
