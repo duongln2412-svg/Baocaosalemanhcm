@@ -111,6 +111,7 @@ function businessDashboard(initialAuth = {}) {
     salemanTables: {},
     cn2026Data: {},
     cn2026ChartBranch: 'ALL',
+    cn2026Table1Branch: 'ALL',
     getCn2026TablesMeta() {
       if (this.filters.product === 'FPL') {
         return [
@@ -350,6 +351,10 @@ function businessDashboard(initialAuth = {}) {
         const validBranchCodes = (this.cn2026Data?.table5_chart?.rows || []).map((r) => r.branch_code);
         if (this.cn2026ChartBranch !== 'ALL' && !validBranchCodes.includes(this.cn2026ChartBranch)) {
           this.cn2026ChartBranch = 'ALL';
+        }
+        const validT1Codes = (this.cn2026Data?.table1?.rows || []).map((r) => r.branch_code);
+        if (this.cn2026Table1Branch !== 'ALL' && !validT1Codes.includes(this.cn2026Table1Branch)) {
+          this.cn2026Table1Branch = 'ALL';
         }
         this.chartsData = data.charts || {};
         this.status = data.status || this.status;
@@ -822,6 +827,7 @@ function businessDashboard(initialAuth = {}) {
         } else if (this.activeTab === 'saleman') {
           this.renderTopSalemenChart();
         } else if (this.activeTab === 'cn2026') {
+          this.renderCn2026Table1LineChart();
           this.renderCnqlChart();
         }
       };
@@ -1055,6 +1061,231 @@ function businessDashboard(initialAuth = {}) {
           scales: {
             x: { beginAtZero: true, grace: '8%', grid: { color: '#f1f5f9' } },
             y: { grid: { display: false }, ticks: { font: { size: 11 } } },
+          },
+        },
+      });
+    },
+
+    setCn2026Table1Branch(branchCode) {
+      this.cn2026Table1Branch = branchCode || 'ALL';
+      this.$nextTick(() => this.renderCn2026Table1LineChart());
+    },
+
+    getCn2026Table1BranchOptions() {
+      const rows = this.cn2026Data?.table1?.rows || [];
+      return [...rows].sort((a, b) =>
+        String(a.branch_display || a.branch_code).localeCompare(
+          String(b.branch_display || b.branch_code),
+          'vi',
+          { numeric: true }
+        )
+      );
+    },
+
+    renderCn2026Table1LineChart() {
+      const t1 = this.cn2026Data?.table1;
+      if (!t1) {
+        this.destroyChart('cn2026Table1');
+        return;
+      }
+      const ctx = document.getElementById('chartCn2026Table1');
+      if (!ctx) {
+        // Chờ Alpine hoàn tất render <template x-if> lần đầu nếu canvas chưa kịp gắn vào DOM
+        if (this.activeTab === 'cn2026') {
+          requestAnimationFrame(() => {
+            const retryCtx = document.getElementById('chartCn2026Table1');
+            if (retryCtx) this.renderCn2026Table1LineChart();
+          });
+        }
+        return;
+      }
+      this.destroyChart('cn2026Table1');
+
+      const ytdMonth = Number(t1.ytd_month || 0);
+      const months = [];
+      for (let m = 1; m <= ytdMonth; m++) months.push('T' + m);
+      const labels = months.map((m) => 'Tháng ' + m.slice(1));
+      const allBranches = this.getCn2026Table1BranchOptions();
+      const branchKey = this.cn2026Table1Branch || 'ALL';
+      const selectedBranch = branchKey === 'ALL' ? null : allBranches.find((r) => r.branch_code === branchKey);
+
+      const palette = [
+        '#0F2A5F', '#0284C7', '#16A34A', '#EA580C',
+        '#9333EA', '#E11D48', '#0D9488', '#CA8A04',
+        '#4F46E5', '#DB2777', '#059669', '#64748B',
+      ];
+
+      let datasets = [];
+      if (selectedBranch) {
+        datasets = [
+          {
+            label: `${selectedBranch.branch_display} – Thực hiện`,
+            data: months.map((mk) => selectedBranch.months?.[mk]?.actual ?? null),
+            borderColor: '#0F2A5F',
+            backgroundColor: 'rgba(15, 42, 95, 0.08)',
+            fill: true,
+            tension: 0.25,
+            borderWidth: 2.8,
+            pointRadius: 4.5,
+            pointHoverRadius: 7,
+            pointBackgroundColor: '#0F2A5F',
+            pointBorderColor: '#FFFFFF',
+            pointBorderWidth: 1.5,
+          },
+          {
+            label: `${selectedBranch.branch_display} – Kế hoạch`,
+            data: months.map((mk) => selectedBranch.months?.[mk]?.plan ?? null),
+            borderColor: '#EA580C',
+            backgroundColor: 'transparent',
+            borderDash: [6, 4],
+            fill: false,
+            tension: 0.2,
+            borderWidth: 2,
+            pointRadius: 3.5,
+            pointHoverRadius: 6,
+            pointBackgroundColor: '#EA580C',
+            pointBorderColor: '#FFFFFF',
+            pointBorderWidth: 1.5,
+          },
+        ];
+      } else {
+        datasets = allBranches.map((row, idx) => {
+          const col = palette[idx % palette.length];
+          return {
+            label: row.branch_display,
+            data: months.map((mk) => row.months?.[mk]?.actual ?? null),
+            borderColor: col,
+            backgroundColor: 'transparent',
+            fill: false,
+            tension: 0.25,
+            borderWidth: 2.2,
+            pointRadius: 3.5,
+            pointHoverRadius: 6,
+            pointBackgroundColor: col,
+            pointBorderColor: '#FFFFFF',
+            pointBorderWidth: 1.2,
+          };
+        });
+      }
+
+      const valueLabelPlugin = {
+        id: 'cn2026Table1Labels',
+        afterDatasetsDraw(chart) {
+          const { ctx: c, chartArea } = chart;
+          const visibleIndices = chart.data.datasets
+            .map((_, i) => i)
+            .filter((i) => !chart.getDatasetMeta(i).hidden);
+          if (visibleIndices.length === 0) return;
+
+          c.save();
+          c.font = '700 10px "Be Vietnam Pro", system-ui, sans-serif';
+          c.textBaseline = 'middle';
+
+          if (visibleIndices.length <= 3) {
+            // Hiển thị đầy đủ giá trị tại từng tháng với khoảng cách tự né đè chữ
+            c.textAlign = 'center';
+            const pointCount = chart.data.labels?.length || 0;
+            for (let idx = 0; idx < pointCount; idx++) {
+              const items = [];
+              visibleIndices.forEach((dsIdx) => {
+                const ds = chart.data.datasets[dsIdx];
+                const pt = chart.getDatasetMeta(dsIdx).data[idx];
+                const val = ds.data?.[idx];
+                if (!pt || val === undefined || val === null) return;
+                items.push({
+                  color: ds.borderColor || '#0F2A5F',
+                  text: Number(val).toLocaleString('vi-VN'),
+                  x: pt.x,
+                  yPoint: pt.y,
+                  yText: pt.y - 11,
+                });
+              });
+              items.sort((a, b) => a.yPoint - b.yPoint);
+              for (let i = 1; i < items.length; i++) {
+                if (items[i].yText - items[i - 1].yText < 14) {
+                  items[i].yText = Math.max(items[i].yPoint + 12, items[i - 1].yText + 14);
+                }
+              }
+              items.forEach((item) => {
+                const yClamped = Math.max(chartArea.top + 8, Math.min(chartArea.bottom - 8, item.yText));
+                c.lineWidth = 3.5;
+                c.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+                c.strokeText(item.text, item.x, yClamped);
+                c.fillStyle = item.color;
+                c.fillText(item.text, item.x, yClamped);
+              });
+            }
+          } else {
+            // Khi xem tất cả 12 chi nhánh: hiển thị nhãn tên CN + số tại tháng mới nhất ở lề phải
+            c.textAlign = 'left';
+            const lastIdx = (chart.data.labels?.length || 1) - 1;
+            const endItems = [];
+            visibleIndices.forEach((dsIdx) => {
+              const ds = chart.data.datasets[dsIdx];
+              const pt = chart.getDatasetMeta(dsIdx).data[lastIdx];
+              const val = ds.data?.[lastIdx];
+              if (!pt || val === undefined || val === null) return;
+              endItems.push({
+                color: ds.borderColor || '#0F2A5F',
+                text: `${ds.label}: ${Number(val).toLocaleString('vi-VN')}`,
+                x: pt.x + 8,
+                yText: pt.y,
+              });
+            });
+            endItems.sort((a, b) => a.yText - b.yText);
+            for (let i = 1; i < endItems.length; i++) {
+              if (endItems[i].yText - endItems[i - 1].yText < 13) {
+                endItems[i].yText = endItems[i - 1].yText + 13;
+              }
+            }
+            endItems.forEach((item) => {
+              const yClamped = Math.max(chartArea.top + 7, Math.min(chartArea.bottom - 7, item.yText));
+              c.lineWidth = 3;
+              c.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+              c.strokeText(item.text, item.x, yClamped);
+              c.fillStyle = item.color;
+              c.fillText(item.text, item.x, yClamped);
+            });
+          }
+          c.restore();
+        },
+      };
+
+      _chartInstances.cn2026Table1 = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        plugins: [valueLabelPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          layout: {
+            padding: {
+              top: 22,
+              right: selectedBranch ? 24 : 96,
+              left: 8,
+            },
+          },
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { boxWidth: 12, usePointStyle: true, font: { size: 11 } },
+            },
+            tooltip: {
+              itemSort: (a, b) => Number(b.raw || 0) - Number(a.raw || 0),
+              callbacks: {
+                label: (item) => `${item.dataset.label}: ${Number(item.raw || 0).toLocaleString('vi-VN')}`,
+              },
+            },
+          },
+          scales: {
+            x: { grid: { color: '#f8fafc' }, ticks: { font: { size: 11, weight: '600' } } },
+            y: {
+              beginAtZero: true,
+              grace: '12%',
+              grid: { color: '#f1f5f9' },
+              ticks: { callback: (v) => Number(v).toLocaleString('vi-VN') },
+            },
           },
         },
       });
