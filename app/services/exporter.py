@@ -88,11 +88,11 @@ def build_table_matrix(
             lambda r, is_sub: [
                 f"Tổng {r['branch_code']}" if is_sub else r["branch_code"],
                 "" if is_sub else r["pkd_code"],
-                r["plan"],
+                r["plan"] if r.get("plan") is not None else "-",
                 r["total_pttb"],
                 r.get("prev_total_pttb", 0),
                 _fmt_optional_pct(r.get("pttb_mom_pct")),
-                r["completion_rate"],
+                _fmt_optional_pct(r.get("completion_rate")),
                 r["online_count"],
                 r["normal_count"],
                 r["terminated_count"],

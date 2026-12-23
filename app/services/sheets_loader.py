@@ -152,7 +152,21 @@ def parse_branch_and_pkd(pkd_value: Any, fallback_branch: Any = "") -> Tuple[str
     return branch, pkd_final, None
 
 
-ECOM_PREPAID_PKD = "Ecom + Dịch thuật + Prepaid"
+ROOM_DVKH = "Phòng DVKH"
+ROOM_KY_THUAT = "Phòng Kỹ Thuật"
+ROOM_DOI_ECOM = "Đội Ecom"
+ROOM_PREPAID = "Prepaid"
+ROOM_KXD = "Phòng KXD"
+SPLIT_PKD_ROOMS = (
+    ROOM_DVKH,
+    ROOM_KY_THUAT,
+    ROOM_DOI_ECOM,
+    ROOM_PREPAID,
+    ROOM_KXD,
+)
+LEGACY_COMBINED_PKD = "Ecom + Dịch thuật + Prepaid"
+ECOM_PREPAID_PKD = LEGACY_COMBINED_PKD
+EXCLUDED_SALEMAN_PKDS = frozenset({*SPLIT_PKD_ROOMS, LEGACY_COMBINED_PKD})
 _STANDARD_BRANCH_RE = re.compile(r"^(SG\d{2}|TCDT)$")
 
 
@@ -161,29 +175,62 @@ def is_standard_branch(code: str) -> bool:
     return bool(_STANDARD_BRANCH_RE.match(code or ""))
 
 
+def _classify_special_pkd_keyword(pkd_key: str) -> Optional[str]:
+    """Phân loại tên phòng đặc thù theo từ khóa chuẩn hóa."""
+    if not pkd_key:
+        return None
+    if (
+        "dvkh" in pkd_key
+        or "cus" in pkd_key
+        or "giao dich" in pkd_key
+        or "van phong" in pkd_key
+    ):
+        return ROOM_DVKH
+    if "ky thuat" in pkd_key:
+        return ROOM_KY_THUAT
+    return None
+
+
 def resolve_contract_org(
     pkd_value: Any,
     cn_ban_value: Any,
     cn_quan_ly_value: Any,
 ) -> Tuple[str, str, Optional[int]]:
-    """Quy đổi Chi nhánh và Phòng KD cho từng hợp đồng theo quy tắc nghiệp vụ:
+    """Quy đổi Chi nhánh và Phòng KD cho từng hợp đồng theo quy tắc tách 5 phòng:
 
-    - Các đơn vị không phải chi nhánh chuẩn (HCM_ECOM, HNI_ECOM, KhácBO, HCMBO, HCM, trống...):
-      lấy chi nhánh theo cột 'CN Quản lý' và gom toàn bộ vào phòng 'Ecom + Dịch thuật + Prepaid'.
-    - Các phòng không phải PKD số (Phòng CUS, Phòng kỹ thuật, Phòng giao dịch/Quầy giao dịch, trống...):
-      gom toàn bộ vào phòng 'Ecom + Dịch thuật + Prepaid' của chi nhánh đó.
+    - Đội Ecom: CN Bán là 'HNI_ECOM' hoặc 'HCM_ECOM' -> chi nhánh theo CN Quản lý.
+    - Prepaid: CN Bán là 'HCM' -> chi nhánh theo CN Quản lý.
+    - Phòng DVKH: gồm 'Phòng CUS', 'Quay giao dich' / 'Phòng giao dịch', 'Văn phòng'.
+    - Phòng Kỹ Thuật: gồm 'Phòng kỹ thuật'.
+    - Phòng KXD: các trường hợp không xác định được cả CN Bán chuẩn lẫn Phòng Kinh Doanh -> chi nhánh theo CN Quản lý.
     """
     cn_ban_norm = normalize_branch_code(cn_ban_value)
     cn_ql_norm = normalize_branch_code(cn_quan_ly_value)
+    pkd_key = normalize_key(pkd_value)
 
-    if not is_standard_branch(cn_ban_norm):
+    if cn_ban_norm in {"HCM_ECOM", "HNI_ECOM"}:
         target_branch = cn_ql_norm or cn_ban_norm or "KHÁC"
-        return target_branch, ECOM_PREPAID_PKD, None
+        return target_branch, ROOM_DOI_ECOM, None
 
-    branch, pkd, room_no = parse_branch_and_pkd(pkd_value, cn_ban_norm)
-    if room_no is None:
-        return branch, ECOM_PREPAID_PKD, None
-    return branch, pkd, room_no
+    if cn_ban_norm == "HCM":
+        target_branch = cn_ql_norm or "HCM"
+        return target_branch, ROOM_PREPAID, None
+
+    special_room = _classify_special_pkd_keyword(pkd_key)
+
+    if is_standard_branch(cn_ban_norm):
+        if special_room is not None:
+            return cn_ban_norm, special_room, None
+        branch, pkd, room_no = parse_branch_and_pkd(pkd_value, cn_ban_norm)
+        if room_no is not None:
+            return branch, pkd, room_no
+        return branch, ROOM_KXD, None
+
+    # Không xác định được CN Bán chuẩn (trống, KhácBO, HCMBO...)
+    target_branch = cn_ql_norm or cn_ban_norm or "KHÁC"
+    if special_room is not None:
+        return target_branch, special_room, None
+    return target_branch, ROOM_KXD, None
 
 
 def format_pkd_label(pkd_code: str) -> str:

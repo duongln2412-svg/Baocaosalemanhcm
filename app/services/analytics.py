@@ -23,7 +23,13 @@ from app.models.schemas import (
 )
 from app.services.sheets_loader import (
     ECOM_PREPAID_PKD,
+    EXCLUDED_SALEMAN_PKDS,
     LoadedDataset,
+    ROOM_DOI_ECOM,
+    ROOM_DVKH,
+    ROOM_KXD,
+    ROOM_KY_THUAT,
+    ROOM_PREPAID,
     format_pkd_label,
     normalize_code,
     normalize_key,
@@ -570,11 +576,22 @@ def build_dashboard_payload(
         package_columns = df["package_name"].value_counts().index.tolist()
 
     # 3. Xây dựng bản đồ kế hoạch theo (branch_code, pkd_code)
+    # Riêng kế hoạch 'Ecom + Dịch thuật + Prepaid' đang gom chung trên sheet -> cộng vào tổng chi nhánh,
+    # không hiển thị tỉ lệ hoàn thành kế hoạch cho 5 phòng đã tách (DVKH, Kỹ Thuật, Đội Ecom, Prepaid, KXD).
     pkd_plan_map: Dict[Tuple[str, str], int] = {}
+    hidden_combined_branch_plan: Dict[str, int] = {}
     if not plan_pkd_df.empty:
-        for _, row in plan_pkd_df.iterrows():
-            key = (str(row["branch_code"]), str(row["pkd_code"]))
-            pkd_plan_map[key] = pkd_plan_map.get(key, 0) + int(row.get(plan_col, 0) or 0)
+        for b_val, p_val, plan_val_raw in zip(
+            plan_pkd_df["branch_code"], plan_pkd_df["pkd_code"], plan_pkd_df[plan_col]
+        ):
+            b_str = str(b_val)
+            p_str = str(p_val)
+            p_amt = int(plan_val_raw or 0)
+            if p_str in EXCLUDED_SALEMAN_PKDS:
+                hidden_combined_branch_plan[b_str] = hidden_combined_branch_plan.get(b_str, 0) + p_amt
+            else:
+                key = (b_str, p_str)
+                pkd_plan_map[key] = pkd_plan_map.get(key, 0) + p_amt
 
     all_pkd_keys = set(pkd_plan_map.keys())
     if not df.empty:
@@ -584,12 +601,18 @@ def build_dashboard_payload(
         for b, p in zip(prev_df["branch_code"], prev_df["pkd_code"]):
             all_pkd_keys.add((str(b), str(p)))
 
+    _split_order = {
+        ROOM_DVKH: 1,
+        ROOM_KY_THUAT: 2,
+        ROOM_DOI_ECOM: 3,
+        ROOM_PREPAID: 4,
+        ROOM_KXD: 5,
+    }
+
     def _pkd_sort_key(item: Tuple[str, str]) -> Tuple[int, str, int, str]:
         b, p = item
         b_rank = (0, b.zfill(6)) if b.startswith("SG") else ((1, b) if b == "TCDT" else (2, b))
-        if p == "Ecom + Dịch thuật + Prepaid":
-            return (b_rank[0], b_rank[1], 1, p)
-        return (b_rank[0], b_rank[1], 0, p)
+        return (b_rank[0], b_rank[1], _split_order.get(p, 0), p)
 
     sorted_pkd_keys = sorted(all_pkd_keys, key=_pkd_sort_key)
 
@@ -637,13 +660,14 @@ def build_dashboard_payload(
     for branch_code, pkd_code in sorted_pkd_keys:
         grp = pkd_groups.get((branch_code, pkd_code), df.iloc[0:0])
         prev_grp = prev_pkd_groups.get((branch_code, pkd_code), prev_df.iloc[0:0])
-        plan_val = pkd_plan_map.get((branch_code, pkd_code), 0)
+        is_split_room = pkd_code in EXCLUDED_SALEMAN_PKDS
+        plan_val = 0 if is_split_room else pkd_plan_map.get((branch_code, pkd_code), 0)
         total_pttb = int(len(grp))
         prev_total_pttb = int(len(prev_grp))
         online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
         normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
         term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
-        comp_rate = _safe_pct(normal_cnt, plan_val)
+        comp_rate = None if is_split_room else _safe_pct(normal_cnt, plan_val)
 
         daily_counts = {d: 0 for d in date_columns}
         if total_pttb:
@@ -654,14 +678,14 @@ def build_dashboard_payload(
 
         pkd_label = format_pkd_label(pkd_code)
 
-        # Table 1 row
+        # Table 1 row (5 phòng tách từ Ecom + Dịch thuật + Prepaid không hiển thị kế hoạch / tỉ lệ HT)
         pkd_t1_rows.append(
             {
                 "row_type": "detail",
                 "branch_code": branch_code,
                 "pkd_code": pkd_code,
                 "pkd_label": pkd_label,
-                "plan": plan_val,
+                "plan": None if is_split_room else plan_val,
                 "total_pttb": total_pttb,
                 "prev_total_pttb": prev_total_pttb,
                 "pttb_mom_diff": total_pttb - prev_total_pttb,
@@ -781,6 +805,10 @@ def build_dashboard_payload(
             }
         )
 
+    # Cộng phần kế hoạch gom chung của 'Ecom + Dịch thuật + Prepaid' vào đúng tổng chi nhánh & tổng toàn HCM
+    for b_str, extra_plan in hidden_combined_branch_plan.items():
+        branch_agg[b_str]["plan"] += extra_plan
+
     # Tạo danh sách dòng tổng cộng theo chi nhánh cho cả 4 bảng PKD
     pkd_t1_branch_subtotals: Dict[str, Dict[str, Any]] = {}
     pkd_t2_branch_subtotals: Dict[str, Dict[str, Any]] = {}
@@ -864,7 +892,7 @@ def build_dashboard_payload(
         }
 
     # Tổng toàn bộ Tab 1 (kỳ hiện tại & cùng kỳ tháng trước)
-    grand_plan = sum(r["plan"] for r in pkd_t1_rows)
+    grand_plan = sum(agg["plan"] for agg in branch_agg.values())
     grand_pttb = int(len(df))
     prev_grand_pttb = int(len(prev_df))
     grand_online = int(df["is_online"].sum()) if grand_pttb else 0
@@ -1072,7 +1100,7 @@ def build_dashboard_payload(
             roster.values(),
             key=lambda x: (x["branch_code"], x["pkd_code"], x["saleman_name"]),
         )
-        if sm["pkd_code"] != ECOM_PREPAID_PKD
+        if sm["pkd_code"] not in EXCLUDED_SALEMAN_PKDS
     ]
     kept_saleman_ids = {sm["saleman_id"] for sm in sorted_roster}
     sm_filtered_df = (

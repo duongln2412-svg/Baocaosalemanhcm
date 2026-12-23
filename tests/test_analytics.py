@@ -356,7 +356,7 @@ def test_real_sheet_two_row_header_mdy_dates_and_hcm_branch_mapping() -> None:
 
 
 def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
-    """Kiểm tra gom Phòng CUS/Kỹ thuật/Giao dịch và HCM_ECOM/HNI_ECOM/KhácBO/HCMBO vào 'Ecom + Dịch thuật + Prepaid'."""
+    """Kiểm tra tách 'Ecom + Dịch thuật + Prepaid' thành 5 phòng: DVKH, Kỹ Thuật, Đội Ecom, Prepaid, KXD."""
     plan_df = normalize_plan_summary(
         pd.DataFrame(
             [
@@ -369,7 +369,7 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
     contracts = normalize_contracts_df(
         pd.DataFrame(
             [
-                # Phòng kỹ thuật thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
+                # Phòng kỹ thuật thuộc SG01 -> Phòng Kỹ Thuật của SG01
                 {
                     "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng kỹ thuật",
                     "Gói dịch vụ": "Giga", "Hợp đồng": "HD_KT1", "Tình trạng": "Bình thường",
@@ -377,7 +377,7 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
                     "Acc nhân viên bán": "nv_kt", "Mã Nhân viên": "1",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
-                # Phòng CUS thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
+                # Phòng CUS, Quay giao dich, Văn phòng thuộc SG01 -> Phòng DVKH của SG01 (3 HĐ)
                 {
                     "CN Quản lý": "BDG", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng CUS",
                     "Gói dịch vụ": "Giga", "Hợp đồng": "HD_CUS1", "Tình trạng": "Bình thường",
@@ -385,15 +385,21 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
                     "Acc nhân viên bán": "nv_cus", "Mã Nhân viên": "2",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "6", "Số tiền trả trước": "1.080.000",
                 },
-                # Quay giao dich / Phòng giao dịch thuộc SG01 -> Ecom + Dịch thuật + Prepaid của SG01
                 {
-                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Phòng giao dịch",
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Quay giao dich",
                     "Gói dịch vụ": "Sky", "Hợp đồng": "HD_GD1", "Tình trạng": "Đã chấm dứt hợp đồng",
                     "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "12/2/2026",
                     "Acc nhân viên bán": "nv_gd", "Mã Nhân viên": "3",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
-                # HCM_ECOM có CN Quản lý = HCM_01 -> Ecom + Dịch thuật + Prepaid của SG01
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "Văn phòng",
+                    "Gói dịch vụ": "Giga", "Hợp đồng": "HD_VP1", "Tình trạng": "Bình thường",
+                    "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
+                    "Acc nhân viên bán": "nv_vp", "Mã Nhân viên": "3b",
+                    "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
+                },
+                # HCM_ECOM có CN Quản lý = HCM_01 -> Đội Ecom của SG01
                 {
                     "CN Quản lý": "HCM_01", "CN Bán": "HCM_ECOM", "Phòng kinh doanh": "Phòng kinh doanh 2",
                     "Gói dịch vụ": "Giga", "Hợp đồng": "HD_ECOM1", "Tình trạng": "Bình thường",
@@ -401,26 +407,28 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
                     "Acc nhân viên bán": "nv_ecom", "Mã Nhân viên": "4",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
-                # HNI_ECOM, KhácBO, HCMBO có CN Quản lý = HCM_08 -> Ecom + Dịch thuật + Prepaid của SG08
+                # HNI_ECOM có CN Quản lý = HCM_08 -> Đội Ecom của SG08
                 {
-                    "CN Quản lý": "HCM_08", "CN Bán": "HNI_ECOM", "Phòng kinh doanh": "Phòng kinh doanh 1",
+                    "CN Quản lý": "HCM_08", "CN Bán": "HNI_ECOM", "Phòng kinh doanh": "Phòng nghiệp vụ",
                     "Gói dịch vụ": "Giga", "Hợp đồng": "HD_HNI1", "Tình trạng": "Bình thường",
                     "Ngày tạo HĐ": "12/1/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
                     "Acc nhân viên bán": "nv_hni", "Mã Nhân viên": "5",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
+                # CN Bán = HCM, CN Quản lý = HCM_TCDT -> Prepaid của TCDT
                 {
-                    "CN Quản lý": "HCM_08", "CN Bán": "KhácBO", "Phòng kinh doanh": "",
-                    "Gói dịch vụ": "Sky", "Hợp đồng": "HD_KBO1", "Tình trạng": "Bình thường",
+                    "CN Quản lý": "HCM_TCDT", "CN Bán": "HCM", "Phòng kinh doanh": "",
+                    "Gói dịch vụ": "Sky", "Hợp đồng": "HD_PRE1", "Tình trạng": "Bình thường",
                     "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
-                    "Acc nhân viên bán": "nv_kbo", "Mã Nhân viên": "6",
+                    "Acc nhân viên bán": "nv_pre", "Mã Nhân viên": "6",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
+                # Không xác định được cả CN Bán và Phòng KD, CN Quản lý = HCM_08 -> Phòng KXD của SG08
                 {
-                    "CN Quản lý": "HCM_08", "CN Bán": "HCMBO", "Phòng kinh doanh": "",
-                    "Gói dịch vụ": "Meta", "Hợp đồng": "HD_HBO1", "Tình trạng": "Bình thường",
+                    "CN Quản lý": "HCM_08", "CN Bán": "", "Phòng kinh doanh": "",
+                    "Gói dịch vụ": "Meta", "Hợp đồng": "HD_KXD1", "Tình trạng": "Bình thường",
                     "Ngày tạo HĐ": "12/2/2026", "Ngày Online": "", "Ngày hủy dịch vụ": "",
-                    "Acc nhân viên bán": "nv_hbo", "Mã Nhân viên": "7",
+                    "Acc nhân viên bán": "nv_kxd", "Mã Nhân viên": "7",
                     "Tiền hòa mạng": "300.000", "Số tháng trả trước": "", "Số tiền trả trước": "",
                 },
             ]
@@ -429,9 +437,8 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
         [],
     )
 
-    # Không tồn tại chi nhánh HCM_ECOM, HNI_ECOM, KhácBO, HCMBO hay phòng CUS/Kỹ thuật/Giao dịch
-    assert set(contracts["branch_code"]) == {"SG01", "SG08"}
-    assert set(contracts["pkd_code"]) == {"Ecom + Dịch thuật + Prepaid"}
+    assert set(contracts["branch_code"]) == {"SG01", "SG08", "TCDT"}
+    assert set(contracts["pkd_code"]) == {"Phòng DVKH", "Phòng Kỹ Thuật", "Đội Ecom", "Prepaid", "Phòng KXD"}
 
     payload = build_dashboard_payload(
         LoadedDataset(
@@ -447,21 +454,43 @@ def test_ecom_bo_and_special_rooms_routing_and_subtotals() -> None:
         date_to=date(2026, 12, 3),
     )
 
-    t1_map = {(r["branch_code"], r["pkd_code"]): r["total_pttb"] for r in payload.pkd_tables["table1"]["rows"]}
-    assert t1_map[("SG01", "Ecom + Dịch thuật + Prepaid")] == 4
-    assert t1_map[("SG08", "Ecom + Dịch thuật + Prepaid")] == 3
+    t1_rows = {(r["branch_code"], r["pkd_code"]): r for r in payload.pkd_tables["table1"]["rows"]}
+    assert ("SG01", "Ecom + Dịch thuật + Prepaid") not in t1_rows
+    assert t1_rows[("SG01", "Phòng Kỹ Thuật")]["total_pttb"] == 1
+    assert t1_rows[("SG01", "Phòng DVKH")]["total_pttb"] == 3
+    assert t1_rows[("SG01", "Đội Ecom")]["total_pttb"] == 1
+    assert t1_rows[("SG08", "Đội Ecom")]["total_pttb"] == 1
+    assert t1_rows[("SG08", "Phòng KXD")]["total_pttb"] == 1
+    assert t1_rows[("TCDT", "Prepaid")]["total_pttb"] == 1
 
-    # Kiểm tra branch_subtotals có mặt trên cả 4 bảng PKD và biểu đồ tình trạng HĐ
+    # 5 phòng tách không hiển thị kế hoạch / tỉ lệ hoàn thành kế hoạch
+    for k in [
+        ("SG01", "Phòng Kỹ Thuật"),
+        ("SG01", "Phòng DVKH"),
+        ("SG01", "Đội Ecom"),
+        ("SG08", "Đội Ecom"),
+        ("SG08", "Phòng KXD"),
+        ("TCDT", "Prepaid"),
+    ]:
+        assert t1_rows[k]["plan"] is None
+        assert t1_rows[k]["completion_rate"] is None
+
+    # Kế hoạch gom chung của SG01 (20) & SG08 (15) vẫn được giữ trong tổng chi nhánh & tổng toàn hệ thống
+    assert payload.pkd_tables["table1"]["branch_subtotals"]["SG01"]["plan"] == 30
+    assert payload.pkd_tables["table1"]["branch_subtotals"]["SG08"]["plan"] == 15
+    assert payload.kpi.total_plan == 45
+
     for t_key in ("table1", "table2", "table3", "table4"):
         assert "SG01" in payload.pkd_tables[t_key]["branch_subtotals"]
         assert "SG08" in payload.pkd_tables[t_key]["branch_subtotals"]
+        assert "TCDT" in payload.pkd_tables[t_key]["branch_subtotals"]
 
-    assert payload.charts["contract_status_pie"]["values"] == [2, 6, 1]
+    assert payload.charts["contract_status_pie"]["values"] == [2, 7, 1]
 
-    # Tab Saleman (bảng 1..5) không hiển thị các saleman thuộc phòng 'Ecom + Dịch thuật + Prepaid'
+    # Tab Saleman (bảng 1..5) loại bỏ toàn bộ saleman thuộc 5 phòng đã tách
     for sm_key in ("table1", "table2", "table3", "table4", "table5"):
         assert all(
-            r["pkd_code"] != "Ecom + Dịch thuật + Prepaid"
+            r["pkd_code"] not in {"Phòng DVKH", "Phòng Kỹ Thuật", "Đội Ecom", "Prepaid", "Phòng KXD", "Ecom + Dịch thuật + Prepaid"}
             for r in payload.saleman_tables[sm_key]["rows"]
         )
         assert payload.saleman_tables[sm_key]["totals"]["total_pttb"] == 0

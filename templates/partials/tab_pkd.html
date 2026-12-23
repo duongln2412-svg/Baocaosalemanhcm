@@ -147,7 +147,7 @@
                 ></span>
                 <span x-show="row.row_type === 'subtotal'" class="text-[11px] font-semibold text-accent-700">Tổng chi nhánh</span>
               </td>
-              <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="fmtInt(row.plan)"></td>
+              <td class="px-3 py-2.5 text-right tabular-nums font-medium" x-text="(row.plan === null || row.plan === undefined) ? '—' : fmtInt(row.plan)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums font-bold text-brand-900" x-text="fmtInt(row.total_pttb)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums whitespace-nowrap">
                 <div class="inline-flex flex-col items-end gap-0.5">
@@ -160,20 +160,25 @@
                 </div>
               </td>
               <td class="px-3 py-2.5">
-                <div class="flex items-center gap-2">
-                  <div class="w-20 progress-track">
-                    <div
-                      class="progress-fill"
-                      :class="rateBarClass(row.completion_rate)"
-                      :style="'width:' + Math.min(100, Math.max(0, row.completion_rate)) + '%'"
-                    ></div>
+                <template x-if="row.completion_rate !== null && row.completion_rate !== undefined">
+                  <div class="flex items-center gap-2">
+                    <div class="w-20 progress-track">
+                      <div
+                        class="progress-fill"
+                        :class="rateBarClass(row.completion_rate)"
+                        :style="'width:' + Math.min(100, Math.max(0, row.completion_rate)) + '%'"
+                      ></div>
+                    </div>
+                    <span
+                      :class="rateBadgeClass(row.completion_rate)"
+                      class="inline-flex min-w-[50px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums"
+                      x-text="fmtPct(row.completion_rate)"
+                    ></span>
                   </div>
-                  <span
-                    :class="rateBadgeClass(row.completion_rate)"
-                    class="inline-flex min-w-[50px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums"
-                    x-text="fmtPct(row.completion_rate)"
-                  ></span>
-                </div>
+                </template>
+                <template x-if="row.completion_rate === null || row.completion_rate === undefined">
+                  <span class="text-slate-400">—</span>
+                </template>
               </td>
               <td class="px-3 py-2.5 text-right tabular-nums text-sky-700 font-medium" x-text="fmtInt(row.online_count)"></td>
               <td class="px-3 py-2.5 text-right tabular-nums text-positive-700 font-semibold" x-text="fmtInt(row.normal_count)"></td>
