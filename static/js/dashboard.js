@@ -833,12 +833,15 @@ function businessDashboard(initialAuth = {}) {
       };
 
       draw();
-      // Đảm bảo Chart.js tính đúng kích thước sau khi Alpine x-transition hoàn tất
+      // Đảm bảo Chart.js tính đúng kích thước sau khi Alpine x-transition & x-if hoàn tất
       setTimeout(() => {
+        if (this.activeTab === 'cn2026' && !_chartInstances.cn2026Table1) {
+          this.renderCn2026Table1LineChart();
+        }
         Object.values(_chartInstances).forEach((inst) => {
           if (inst && typeof inst.resize === 'function') inst.resize();
         });
-      }, 120);
+      }, 140);
     },
 
     renderDailyLineChart() {
