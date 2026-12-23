@@ -12,15 +12,16 @@ Tuân thủ chặt chẽ các quy tắc chuẩn hóa dữ liệu:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import io
 import json
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 import pandas as pd
@@ -66,6 +67,17 @@ class LoadedDataset:
     cn_result_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     cn_plan_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     cnql_pttb_2026: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    _cached_branches: Optional[List[str]] = field(default=None, repr=False, compare=False)
+    _cached_date_bounds: Optional[Tuple[Optional[date], Optional[date]]] = field(default=None, repr=False, compare=False)
+
+
+def _map_unique(series: pd.Series, fn: Callable[[Any], Any]) -> pd.Series:
+    """Áp dụng hàm Python theo giá trị duy nhất để tăng tốc xử lý gấp nhiều lần trên DataFrame lớn."""
+    if series.empty:
+        return series
+    unique_vals = series.unique().tolist()
+    mapping = {val: fn(val) for val in unique_vals}
+    return series.map(mapping)
 
 
 def strip_accents(text: str) -> str:
@@ -281,68 +293,71 @@ def parse_vnd_amount(value: Any) -> float:
 def parse_vn_date_series(series: pd.Series) -> pd.Series:
     """Parse cột ngày hỗ trợ cả dd/mm/yyyy (VN) và m/d/yyyy (Google Sheets locale US).
 
-    Quy tắc nhận diện chính xác:
-    1. Kiểm tra bằng chứng rõ ràng từ 2 phần tử đầu của chuỗi ngày (p1/p2/yyyy):
-       - Nếu có dòng p2 > 12 (VD: 11/30/2026, 6/29/2020) nhiều hơn p1 > 12 -> chắc chắn là M/D/YYYY.
-       - Nếu có dòng p1 > 12 (VD: 30/11/2026) nhiều hơn p2 > 12 -> chắc chắn là DD/MM/YYYY.
-    2. Nếu toàn bộ ngày đều có p1 <= 12 và p2 <= 12 (mơ hồ, VD: chỉ có 12/1..12/4):
-       ưu tiên định dạng có ít tháng phân tán hơn và khoảng tứ phân vị (p95 - p05) gọn hơn
-       để không bị 1 dòng dữ liệu năm cũ làm lệch span.
+    Tối ưu hiệu năng bằng cách chỉ parse các chuỗi ngày duy nhất rồi map ngược về Series gốc.
     """
     if series.empty:
         return pd.to_datetime(series, errors="coerce")
 
     cleaned = series.astype(str).str.strip()
     cleaned = cleaned.replace({"": pd.NA, "nan": pd.NA, "None": pd.NA, "NaT": pd.NA, "-": pd.NA})
-    non_empty = cleaned.dropna()
-    if non_empty.empty:
+    vc = cleaned.value_counts(dropna=True)
+    if vc.empty:
         return pd.to_datetime(cleaned, errors="coerce")
 
-    # Nếu chuỗi có dạng ISO yyyy-mm-dd thì parse trực tiếp
-    if non_empty.str.match(r"^\d{4}-\d{1,2}-\d{1,2}").all():
-        return pd.to_datetime(cleaned, errors="coerce")
+    uniq_series = pd.Series(vc.index.astype(str), index=vc.index)
+    weights = pd.Series(vc.values, index=vc.index)
 
-    # Bước 1: Kiểm tra bằng chứng trực tiếp từ p1/p2/yyyy (không để format="mixed" âm thầm đảo định dạng)
-    extracted = non_empty.str.extract(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})")
+    # Nếu chuỗi có dạng ISO yyyy-mm-dd thì parse trực tiếp theo dict giá trị duy nhất
+    if uniq_series.str.match(r"^\d{4}-\d{1,2}-\d{1,2}").all():
+        parsed_iso = pd.to_datetime(uniq_series, errors="coerce")
+        ts_map = dict(zip(uniq_series.values, parsed_iso.values))
+        return pd.to_datetime(cleaned.map(ts_map), errors="coerce")
+
+    # Bước 1: Kiểm tra bằng chứng trực tiếp từ p1/p2/yyyy theo trọng số số lượng dòng
+    extracted = uniq_series.str.extract(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})")
     p1 = pd.to_numeric(extracted[0], errors="coerce")
     p2 = pd.to_numeric(extracted[1], errors="coerce")
-    dmy_evidence = int(((p1 > 12) & (p2 <= 12)).sum())
-    mdy_evidence = int(((p2 > 12) & (p1 <= 12)).sum())
-
-    parsed_dmy = pd.to_datetime(cleaned, dayfirst=True, errors="coerce", format="mixed")
-    parsed_mdy = pd.to_datetime(cleaned, dayfirst=False, errors="coerce", format="mixed")
+    dmy_evidence = int(weights.loc[(p1 > 12) & (p2 <= 12)].sum())
+    mdy_evidence = int(weights.loc[(p2 > 12) & (p1 <= 12)].sum())
 
     if mdy_evidence > dmy_evidence:
-        return parsed_mdy
+        parsed_u = pd.to_datetime(uniq_series, dayfirst=False, errors="coerce", format="mixed")
+        ts_map = dict(zip(uniq_series.values, parsed_u.values))
+        return pd.to_datetime(cleaned.map(ts_map), errors="coerce")
+
     if dmy_evidence > mdy_evidence:
-        return parsed_dmy
+        parsed_u = pd.to_datetime(uniq_series, dayfirst=True, errors="coerce", format="mixed")
+        ts_map = dict(zip(uniq_series.values, parsed_u.values))
+        return pd.to_datetime(cleaned.map(ts_map), errors="coerce")
 
-    valid_dmy = int(parsed_dmy.notna().sum())
-    valid_mdy = int(parsed_mdy.notna().sum())
+    parsed_dmy_u = pd.to_datetime(uniq_series, dayfirst=True, errors="coerce", format="mixed")
+    parsed_mdy_u = pd.to_datetime(uniq_series, dayfirst=False, errors="coerce", format="mixed")
 
+    valid_dmy = int(weights.loc[parsed_dmy_u.notna()].sum())
+    valid_mdy = int(weights.loc[parsed_mdy_u.notna()].sum())
+
+    chosen_u = parsed_dmy_u
     if valid_mdy > valid_dmy:
-        return parsed_mdy
-    if valid_dmy > valid_mdy:
-        return parsed_dmy
-
-    if valid_dmy > 0:
-        dmy_valid = parsed_dmy.dropna()
-        mdy_valid = parsed_mdy.dropna()
-        # Ưu tiên định dạng có ít cặp (năm, tháng) bị tách lẻ hơn
+        chosen_u = parsed_mdy_u
+    elif valid_dmy > valid_mdy:
+        chosen_u = parsed_dmy_u
+    elif valid_dmy > 0:
+        dmy_valid = parsed_dmy_u.dropna()
+        mdy_valid = parsed_mdy_u.dropna()
         dmy_ym = int((dmy_valid.dt.year * 100 + dmy_valid.dt.month).nunique())
         mdy_ym = int((mdy_valid.dt.year * 100 + mdy_valid.dt.month).nunique())
         if mdy_ym < dmy_ym:
-            return parsed_mdy
-        if dmy_ym < mdy_ym:
-            return parsed_dmy
+            chosen_u = parsed_mdy_u
+        elif dmy_ym == mdy_ym:
+            dmy_expanded = pd.Series(dmy_valid.repeat(weights.loc[dmy_valid.index].astype(int).values))
+            mdy_expanded = pd.Series(mdy_valid.repeat(weights.loc[mdy_valid.index].astype(int).values))
+            span_dmy = (dmy_expanded.quantile(0.95) - dmy_expanded.quantile(0.05)).days
+            span_mdy = (mdy_expanded.quantile(0.95) - mdy_expanded.quantile(0.05)).days
+            if span_mdy < span_dmy:
+                chosen_u = parsed_mdy_u
 
-        # So sánh khoảng phân vị 95%-5% (kháng nhiễu từ 1-2 dòng ngoại lai năm cũ)
-        span_dmy = (dmy_valid.quantile(0.95) - dmy_valid.quantile(0.05)).days
-        span_mdy = (mdy_valid.quantile(0.95) - mdy_valid.quantile(0.05)).days
-        if span_mdy < span_dmy:
-            return parsed_mdy
-
-    return parsed_dmy
+    ts_map = dict(zip(uniq_series.values, chosen_u.values))
+    return pd.to_datetime(cleaned.map(ts_map), errors="coerce")
 
 
 def normalize_contracts_df(
@@ -422,16 +437,26 @@ def normalize_contracts_df(
     if removed > 0:
         warnings.append(f"Đã loại bỏ {removed} dòng trùng mã hợp đồng ở dữ liệu {product_label}.")
 
-    # Chuẩn hóa mã Chi nhánh & Phòng KD (gom Ecom/BO/CUS/Kỹ thuật/Giao dịch vào Ecom + Dịch thuật + Prepaid)
-    parsed_org = [
-        resolve_contract_org(pkd, cn_ban, cn_ql)
-        for pkd, cn_ban, cn_ql in zip(df["Phòng kinh doanh"], df["CN Bán"], df["CN Quản lý"])
-    ]
-    df["branch_code"] = [item[0] for item in parsed_org]
-    df["pkd_code"] = [item[1] for item in parsed_org]
-    df["pkd_room_no"] = [item[2] for item in parsed_org]
+    # Chuẩn hóa mã Chi nhánh & Phòng KD theo bảng tra cứu bộ ba duy nhất
+    org_cache: Dict[Tuple[str, str, str], Tuple[str, str, Optional[int]]] = {}
+    branch_list: List[str] = []
+    pkd_list: List[str] = []
+    room_list: List[Optional[int]] = []
+    for pkd, cn_ban, cn_ql in zip(df["Phòng kinh doanh"], df["CN Bán"], df["CN Quản lý"]):
+        key = (pkd, cn_ban, cn_ql)
+        res = org_cache.get(key)
+        if res is None:
+            res = resolve_contract_org(pkd, cn_ban, cn_ql)
+            org_cache[key] = res
+        branch_list.append(res[0])
+        pkd_list.append(res[1])
+        room_list.append(res[2])
 
-    df["cnql_code"] = df["CN Quản lý"].apply(normalize_code)
+    df["branch_code"] = branch_list
+    df["pkd_code"] = pkd_list
+    df["pkd_room_no"] = room_list
+
+    df["cnql_code"] = _map_unique(df["CN Quản lý"], normalize_code)
     df["package_name"] = df["Gói dịch vụ"].astype(str).str.strip().replace("", "Chưa phân loại")
 
     # Chuẩn hóa ngày (dd/mm/yyyy)
@@ -443,7 +468,7 @@ def normalize_contracts_df(
     # - HĐ đã online: có giá trị hợp lệ ở cột "Ngày Online"
     # - HĐ bình thường: cột "Tình trạng" = bình thường
     # - HĐ đã chấm dứt: cột "Tình trạng" chứa chấm dứt/hủy/thanh lý/ngưng HOẶC có "Ngày hủy dịch vụ"
-    status_norm = df["Tình trạng"].apply(normalize_key)
+    status_norm = _map_unique(df["Tình trạng"], normalize_key)
     df["is_online"] = df["online_dt"].notna() | (
         df["Ngày Online"].astype(str).str.strip().isin(["", "nan", "None", "-"]) == False
     )
@@ -460,12 +485,12 @@ def normalize_contracts_df(
             return 1
         return int(round(num))
 
-    df["prepaid_months"] = df["Số tháng trả trước"].apply(_parse_prepaid_months)
+    df["prepaid_months"] = _map_unique(df["Số tháng trả trước"], _parse_prepaid_months)
     df["is_prepaid"] = df["prepaid_months"] > 1
 
     # Quy tắc doanh thu: ép kiểu tiền VNĐ (tự quy đổi đơn vị nghìn đồng x 1.000đ cho Tiền hòa mạng & Tiền trả trước)
-    df["install_fee"] = df["Tiền hòa mạng"].apply(parse_vnd_amount)
-    df["prepaid_amount"] = df["Số tiền trả trước"].apply(parse_vnd_amount)
+    df["install_fee"] = _map_unique(df["Tiền hòa mạng"], parse_vnd_amount)
+    df["prepaid_amount"] = _map_unique(df["Số tiền trả trước"], parse_vnd_amount)
     df["total_revenue"] = df["install_fee"] + df["prepaid_amount"]
 
     # Chuẩn hóa khóa nhân viên bán hàng để khớp với sheet chi nhánh ("Tên IBB theo inside")
@@ -473,8 +498,8 @@ def normalize_contracts_df(
     empty_acc = df["saleman_raw"] == ""
     df.loc[empty_acc, "saleman_raw"] = df.loc[empty_acc, "Mã Nhân viên"].astype(str).str.strip()
     df.loc[df["saleman_raw"] == "", "saleman_raw"] = "Chưa xác định"
-    df["saleman_key"] = df["saleman_raw"].apply(normalize_key)
-    df["emp_code_key"] = df["Mã Nhân viên"].apply(normalize_key)
+    df["saleman_key"] = _map_unique(df["saleman_raw"], normalize_key)
+    df["emp_code_key"] = _map_unique(df["Mã Nhân viên"], normalize_key)
 
     return df
 
@@ -1146,73 +1171,87 @@ class GoogleSheetsLoader:
         )
 
     def _load_via_public_csv(self, warnings: List[str]) -> LoadedDataset:
-        """Đọc dữ liệu qua URL export CSV công khai theo từng gid."""
+        """Đọc song song toàn bộ các tab qua URL export CSV công khai dùng connection pool keep-alive."""
         base_url = (
             f"https://docs.google.com/spreadsheets/d/"
             f"{self.settings.google_spreadsheet_id}/export?format=csv&gid="
         )
+        limits = httpx.Limits(max_connections=12, max_keepalive_connections=12)
 
-        def _fetch_csv_rows(gid: str, label: str) -> List[List[str]]:
-            url = f"{base_url}{gid}"
-            with httpx.Client(follow_redirects=True, timeout=30.0) as client:
+        with httpx.Client(follow_redirects=True, timeout=30.0, limits=limits) as client:
+            def _fetch_csv_rows(gid: str, label: str) -> List[List[str]]:
+                url = f"{base_url}{gid}"
                 resp = client.get(url)
-            resp.raise_for_status()
-            content_type = resp.headers.get("content-type", "").lower()
-            sample_head = resp.text[:300].lower()
-            if "text/html" in content_type or "<html" in sample_head or "accounts.google.com" in str(resp.url):
-                raise PermissionError(
-                    f"Tab '{label}' (gid={gid}) trả về trang HTML đăng nhập thay vì CSV."
-                )
-            return list(csv.reader(io.StringIO(resp.text)))
-
-        def _fetch_csv(gid: str, label: str) -> pd.DataFrame:
-            return rows_to_dataframe(_fetch_csv_rows(gid, label))
-
-        raw_plan = _fetch_csv(self.settings.gid_plan_summary, "Tổng hợp kế hoạch")
-        raw_int = _fetch_csv(self.settings.gid_sales_int, "Kết quả bán hàng INT")
-        raw_fpl = _fetch_csv(self.settings.gid_sales_fpl, "Kết quả bán hàng FPL")
-        raw_prov = _fetch_csv(self.settings.gid_province_map, "Bảng mã tỉnh")
-
-        def _fetch_sections_safe(gid: str, label: str) -> Dict[str, Dict[str, Any]]:
-            try:
-                return parse_multi_section_2026_sheet(_fetch_csv_rows(gid, label))
-            except Exception as exc:
-                warnings.append(f"Không đọc được tab '{label}' (gid={gid}): {exc}")
-                return {}
-
-        cn_result_2026 = _fetch_sections_safe(self.settings.gid_cn_result, "Kết Quả CN Bán 2026")
-        cn_plan_2026 = _fetch_sections_safe(self.settings.gid_cn_plan, "Kế hoạch CN 2026")
-        cnql_pttb_2026 = _fetch_sections_safe(self.settings.gid_cnql_pttb, "PTTB theo CNQL 2026")
-
-        saleman_frames: List[pd.DataFrame] = []
-        branch_gids = dict(self.settings.branch_sheet_gid_map)
-        # Nếu .env chưa khai báo BRANCH_SHEET_GIDS, tự động dò gid các tab chi nhánh từ trang htmlview
-        if not branch_gids:
-            try:
-                html_url = f"https://docs.google.com/spreadsheets/d/{self.settings.google_spreadsheet_id}/htmlview"
-                with httpx.Client(follow_redirects=True, timeout=20.0) as client:
-                    r_html = client.get(html_url)
-                if r_html.status_code == 200:
-                    discovered = re.findall(
-                        r'items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*gid=(\d+)"',
-                        r_html.text,
+                resp.raise_for_status()
+                content_type = resp.headers.get("content-type", "").lower()
+                sample_head = resp.text[:300].lower()
+                if "text/html" in content_type or "<html" in sample_head or "accounts.google.com" in str(resp.url):
+                    raise PermissionError(
+                        f"Tab '{label}' (gid={gid}) trả về trang HTML đăng nhập thay vì CSV."
                     )
-                    target_branches = {normalize_code(b) for b in self.settings.branch_sheet_list}
-                    for raw_name, tab_gid in discovered:
-                        code_norm = normalize_branch_code(raw_name)
-                        if code_norm in target_branches or re.match(r"^(SG\d{2}|HCM_\d{2}|TCDT)$", code_norm):
-                            branch_gids[code_norm] = tab_gid
-            except Exception:
-                pass
+                return list(csv.reader(io.StringIO(resp.text)))
 
-        for branch_code, gid in branch_gids.items():
-            try:
-                raw_sm = _fetch_csv(gid, f"Chi nhánh {branch_code}")
-                norm_sm = normalize_saleman_plan(raw_sm, default_branch=branch_code)
-                if not norm_sm.empty:
-                    saleman_frames.append(norm_sm)
-            except Exception as exc:
-                warnings.append(f"Không đọc được tab chi nhánh {branch_code} (gid={gid}): {exc}")
+            def _fetch_csv(gid: str, label: str) -> pd.DataFrame:
+                return rows_to_dataframe(_fetch_csv_rows(gid, label))
+
+            branch_gids = dict(self.settings.branch_sheet_gid_map)
+            # Nếu .env chưa khai báo BRANCH_SHEET_GIDS, tự động dò gid các tab chi nhánh từ trang htmlview
+            if not branch_gids:
+                try:
+                    html_url = f"https://docs.google.com/spreadsheets/d/{self.settings.google_spreadsheet_id}/htmlview"
+                    r_html = client.get(html_url)
+                    if r_html.status_code == 200:
+                        discovered = re.findall(
+                            r'items\.push\(\{name:\s*"([^"]+)",\s*pageUrl:\s*"[^"]*gid=(\d+)"',
+                            r_html.text,
+                        )
+                        target_branches = {normalize_code(b) for b in self.settings.branch_sheet_list}
+                        for raw_name, tab_gid in discovered:
+                            code_norm = normalize_branch_code(raw_name)
+                            if code_norm in target_branches or re.match(r"^(SG\d{2}|HCM_\d{2}|TCDT)$", code_norm):
+                                branch_gids[code_norm] = tab_gid
+                except Exception:
+                    pass
+
+            # Tải song song toàn bộ sheet chính, sheet 2026 và các sheet chi nhánh
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                fut_plan = pool.submit(_fetch_csv, self.settings.gid_plan_summary, "Tổng hợp kế hoạch")
+                fut_int = pool.submit(_fetch_csv, self.settings.gid_sales_int, "Kết quả bán hàng INT")
+                fut_fpl = pool.submit(_fetch_csv, self.settings.gid_sales_fpl, "Kết quả bán hàng FPL")
+                fut_prov = pool.submit(_fetch_csv, self.settings.gid_province_map, "Bảng mã tỉnh")
+                fut_cn_res = pool.submit(_fetch_csv_rows, self.settings.gid_cn_result, "Kết Quả CN Bán 2026")
+                fut_cn_plan = pool.submit(_fetch_csv_rows, self.settings.gid_cn_plan, "Kế hoạch CN 2026")
+                fut_cnql = pool.submit(_fetch_csv_rows, self.settings.gid_cnql_pttb, "PTTB theo CNQL 2026")
+                branch_futures = [
+                    (branch_code, gid, pool.submit(_fetch_csv, gid, f"Chi nhánh {branch_code}"))
+                    for branch_code, gid in branch_gids.items()
+                ]
+
+                raw_plan = fut_plan.result()
+                raw_int = fut_int.result()
+                raw_fpl = fut_fpl.result()
+                raw_prov = fut_prov.result()
+
+                def _resolve_sections_future(fut: Any, gid: str, label: str) -> Dict[str, Dict[str, Any]]:
+                    try:
+                        return parse_multi_section_2026_sheet(fut.result())
+                    except Exception as exc:
+                        warnings.append(f"Không đọc được tab '{label}' (gid={gid}): {exc}")
+                        return {}
+
+                cn_result_2026 = _resolve_sections_future(fut_cn_res, self.settings.gid_cn_result, "Kết Quả CN Bán 2026")
+                cn_plan_2026 = _resolve_sections_future(fut_cn_plan, self.settings.gid_cn_plan, "Kế hoạch CN 2026")
+                cnql_pttb_2026 = _resolve_sections_future(fut_cnql, self.settings.gid_cnql_pttb, "PTTB theo CNQL 2026")
+
+                saleman_frames: List[pd.DataFrame] = []
+                for branch_code, gid, fut in branch_futures:
+                    try:
+                        raw_sm = fut.result()
+                        norm_sm = normalize_saleman_plan(raw_sm, default_branch=branch_code)
+                        if not norm_sm.empty:
+                            saleman_frames.append(norm_sm)
+                    except Exception as exc:
+                        warnings.append(f"Không đọc được tab chi nhánh {branch_code} (gid={gid}): {exc}")
 
         if not branch_gids:
             warnings.append(
@@ -1229,11 +1268,22 @@ class GoogleSheetsLoader:
         raw_int = self._apply_staged_overlay(raw_int, "INT", warnings)
         raw_fpl = self._apply_staged_overlay(raw_fpl, "FPL", warnings)
 
+        # Chuẩn hóa song song INT & FPL trên các nhân CPU khả dụng
+        int_warnings: List[str] = []
+        fpl_warnings: List[str] = []
+        with ThreadPoolExecutor(max_workers=2) as norm_pool:
+            fut_norm_int = norm_pool.submit(normalize_contracts_df, raw_int, "INT", int_warnings)
+            fut_norm_fpl = norm_pool.submit(normalize_contracts_df, raw_fpl, "FPL", fpl_warnings)
+            sales_int_df = fut_norm_int.result()
+            sales_fpl_df = fut_norm_fpl.result()
+        warnings.extend(int_warnings)
+        warnings.extend(fpl_warnings)
+
         return LoadedDataset(
             plan_summary=normalize_plan_summary(raw_plan),
             saleman_plan=saleman_plan_df,
-            sales_int=normalize_contracts_df(raw_int, "INT", warnings),
-            sales_fpl=normalize_contracts_df(raw_fpl, "FPL", warnings),
+            sales_int=sales_int_df,
+            sales_fpl=sales_fpl_df,
             province_map=normalize_province_map(raw_prov),
             mode="csv_public",
             is_demo=False,

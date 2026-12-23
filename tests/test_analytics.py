@@ -1310,3 +1310,31 @@ def test_date_basis_created_vs_online_for_int_and_fpl(monkeypatch):
         assert body["date_basis"] == "online"
         assert body["kpi"]["total_pttb"] == 2
         assert body["pkd_tables"]["table1"]["totals"]["daily"]["2026-12-03"] == 1
+
+
+def test_ttl_cache_single_flight_prevents_duplicate_loads():
+    """Kiểm tra TTLCache chỉ gọi loader 1 lần duy nhất khi nhiều request đến cùng lúc lúc cache trống."""
+    import threading
+    import time
+    from app.services.cache import TTLCache
+
+    cache: TTLCache[str] = TTLCache(ttl_seconds=60)
+    call_count = 0
+    count_lock = threading.Lock()
+
+    def _slow_loader() -> str:
+        nonlocal call_count
+        time.sleep(0.15)
+        with count_lock:
+            call_count += 1
+        return "dataset-v1"
+
+    results: list[str] = []
+    threads = [threading.Thread(target=lambda: results.append(cache.get_or_load(_slow_loader))) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert call_count == 1
+    assert results == ["dataset-v1"] * 5

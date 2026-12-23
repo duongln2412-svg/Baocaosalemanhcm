@@ -212,8 +212,7 @@ function businessDashboard(initialAuth = {}) {
     // KHỞI TẠO & GỌI API
     // =========================================================================
     async init() {
-      await Promise.all([this.loadAuthStatus(), this.loadMeta()]);
-      await this.fetchDashboard();
+      await Promise.all([this.loadAuthStatus(), this.loadMeta(), this.fetchDashboard()]);
       this.initialized = true;
     },
 
@@ -331,6 +330,14 @@ function businessDashboard(initialAuth = {}) {
           throw new Error(errJson.detail || 'Lỗi tải dữ liệu báo cáo');
         }
         const data = await res.json();
+        if (!this.filters.date_from && data.date_from) {
+          this.filters.date_from = data.date_from;
+          this.draftFilters.date_from = data.date_from;
+        }
+        if (!this.filters.date_to && data.date_to) {
+          this.filters.date_to = data.date_to;
+          this.draftFilters.date_to = data.date_to;
+        }
         this.dateColumns = data.date_columns || [];
         this.prevDateFrom = data.prev_date_from || '';
         this.prevDateTo = data.prev_date_to || '';

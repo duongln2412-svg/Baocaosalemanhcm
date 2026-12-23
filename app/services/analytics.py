@@ -78,35 +78,49 @@ def _filter_and_enrich_contracts(
     province_map: Dict[str, str],
     date_basis: DateBasisType = "created",
 ) -> pd.DataFrame:
-    """Lọc hợp đồng theo chi nhánh & mốc thời gian (Ngày tạo HĐ hoặc Ngày online) rồi gắn nhãn HCM/Tỉnh."""
+    """Lọc hợp đồng theo chi nhánh & mốc thời gian (vectorized Timestamp trước khi copy) rồi gắn nhãn HCM/Tỉnh."""
     dt_col = "online_dt" if date_basis == "online" else "created_dt"
     if raw_contracts is not None and not raw_contracts.empty and dt_col in raw_contracts.columns:
-        df = raw_contracts.copy()
+        ts_from = pd.Timestamp(d_from)
+        ts_to_excl = pd.Timestamp(d_to + timedelta(days=1))
+        s_dt = raw_contracts[dt_col]
+        mask = s_dt.notna() & (s_dt >= ts_from) & (s_dt < ts_to_excl)
         if selected_branches:
-            df = df.loc[df["branch_code"].isin(selected_branches)].copy()
-        valid_dt = df[dt_col].notna()
-        in_range = valid_dt & (df[dt_col].dt.date >= d_from) & (df[dt_col].dt.date <= d_to)
-        df = df.loc[in_range].copy()
+            mask = mask & raw_contracts["branch_code"].isin(selected_branches)
+        df = raw_contracts.loc[mask].copy()
     else:
         df = pd.DataFrame()
 
     if not df.empty:
         df["created_date_str"] = df[dt_col].dt.strftime("%Y-%m-%d")
         contract_keys = df["_contract_key"].tolist() if "_contract_key" in df.columns else [""] * len(df)
-        prov_info = [
-            _resolve_province_info(code, province_map, contract_code=ck)
-            for code, ck in zip(df["cnql_code"], contract_keys)
-        ]
-        df["is_hcm"] = [x[0] for x in prov_info]
-        df["province_code"] = [x[1] for x in prov_info]
-        df["province_name"] = [x[2] for x in prov_info]
+        prov_cache: Dict[Tuple[str, str], Tuple[bool, str, str]] = {}
+        is_hcm_list: List[bool] = []
+        pcode_list: List[str] = []
+        pname_list: List[str] = []
+        for code, ck in zip(df["cnql_code"], contract_keys):
+            ck_prefix = str(ck).strip()[:4] if ck else ""
+            c_key = (str(code), ck_prefix)
+            info = prov_cache.get(c_key)
+            if info is None:
+                info = _resolve_province_info(code, province_map, contract_code=ck_prefix)
+                prov_cache[c_key] = info
+            is_hcm_list.append(info[0])
+            pcode_list.append(info[1])
+            pname_list.append(info[2])
+        df["is_hcm"] = is_hcm_list
+        df["province_code"] = pcode_list
+        df["province_name"] = pname_list
         return df
 
     return pd.DataFrame(columns=_EMPTY_ENRICHED_COLS)
 
 
 def get_available_branches(dataset: LoadedDataset) -> List[str]:
-    """Lấy danh sách tất cả chi nhánh hiện có trong dữ liệu kế hoạch và hợp đồng."""
+    """Lấy danh sách tất cả chi nhánh hiện có trong dữ liệu kế hoạch và hợp đồng (có memo hóa trên dataset)."""
+    cached = getattr(dataset, "_cached_branches", None)
+    if cached is not None:
+        return cached
     branches = set()
     for df in (dataset.plan_summary, dataset.saleman_plan, dataset.sales_int, dataset.sales_fpl):
         if df is not None and not df.empty and "branch_code" in df.columns:
@@ -123,11 +137,16 @@ def get_available_branches(dataset: LoadedDataset) -> List[str]:
             return (2, code)
         return (3, code)
 
-    return sorted(branches, key=_sort_key)
+    result = sorted(branches, key=_sort_key)
+    dataset._cached_branches = result
+    return result
 
 
 def get_date_bounds(dataset: LoadedDataset) -> Tuple[Optional[date], Optional[date]]:
-    """Tìm mốc ngày tạo HĐ nhỏ nhất và lớn nhất trên cả INT và FPL."""
+    """Tìm mốc ngày tạo HĐ nhỏ nhất và lớn nhất trên cả INT và FPL (có memo hóa trên dataset)."""
+    cached = getattr(dataset, "_cached_date_bounds", None)
+    if cached is not None:
+        return cached
     mins: List[date] = []
     maxs: List[date] = []
     for df in (dataset.sales_int, dataset.sales_fpl):
@@ -136,9 +155,9 @@ def get_date_bounds(dataset: LoadedDataset) -> Tuple[Optional[date], Optional[da
             if not valid.empty:
                 mins.append(valid.min().date())
                 maxs.append(valid.max().date())
-    if not mins:
-        return None, None
-    return min(mins), max(maxs)
+    result = (min(mins), max(maxs)) if mins else (None, None)
+    dataset._cached_date_bounds = result
+    return result
 
 
 def build_status(dataset: LoadedDataset, cache_ttl_seconds: int = 300) -> DataSourceStatus:
@@ -357,60 +376,99 @@ def _match_salemen_contracts(
     key_index: Dict[str, str] = {}
 
     if saleman_plan is not None and not saleman_plan.empty:
-        for idx, row in saleman_plan.iterrows():
+        for idx, b_code, pkd_code, s_name, sen, plan_val, s_key, a_key, e_key in zip(
+            saleman_plan.index,
+            saleman_plan["branch_code"],
+            saleman_plan["pkd_code"],
+            saleman_plan["saleman_name"],
+            saleman_plan["seniority"],
+            saleman_plan[plan_col],
+            saleman_plan["saleman_key"],
+            saleman_plan["acc_key"],
+            saleman_plan["emp_code_key"],
+        ):
             sid = f"PLAN_{idx}"
-            b_code = str(row["branch_code"])
+            b_str = str(b_code)
             info = {
                 "saleman_id": sid,
-                "branch_code": b_code,
-                "pkd_code": row["pkd_code"],
-                "saleman_name": row["saleman_name"],
-                "seniority": row.get("seniority", "—") or "—",
-                "plan": int(row.get(plan_col, 0) or 0),
+                "branch_code": b_str,
+                "pkd_code": pkd_code,
+                "saleman_name": s_name,
+                "seniority": sen or "—",
+                "plan": int(plan_val or 0),
             }
             roster[sid] = info
 
-            for raw_k in (row.get("saleman_key", ""), row.get("acc_key", ""), row.get("emp_code_key", "")):
+            for raw_k in (s_key, a_key, e_key):
                 for alias in _extract_saleman_aliases(str(raw_k)):
-                    branch_key_index.setdefault((b_code, alias), sid)
+                    branch_key_index.setdefault((b_str, alias), sid)
                     key_index.setdefault(alias, sid)
 
-    def _resolve_sid(row: Any, allow_create_adhoc: bool) -> Optional[str]:
-        s_key = str(row.get("saleman_key", "")).strip()
-        e_key = str(row.get("emp_code_key", "")).strip()
-        row_branch = str(row.get("branch_code", "")).strip()
+    sid_memo: Dict[Tuple[str, str, str, str, str, bool], Optional[str]] = {}
 
-        sid = None
+    def _resolve_sid(
+        row_branch: str,
+        row_pkd: str,
+        s_key: str,
+        e_key: str,
+        raw_name: str,
+        allow_create_adhoc: bool,
+    ) -> Optional[str]:
+        memo_key = (row_branch, row_pkd, s_key, e_key, raw_name, allow_create_adhoc)
+        if memo_key in sid_memo:
+            return sid_memo[memo_key]
+
         cands = _extract_saleman_aliases(s_key) + _extract_saleman_aliases(e_key)
         for cand in cands:
             sid = branch_key_index.get((row_branch, cand))
             if sid:
+                sid_memo[memo_key] = sid
                 return sid
         for cand in cands:
             sid = key_index.get(cand)
             if sid:
+                sid_memo[memo_key] = sid
                 return sid
 
-        raw_name = str(row.get("saleman_raw", "Chưa xác định")).strip() or "Chưa xác định"
-        adhoc_sid = f"ADHOC_{row['branch_code']}_{row['pkd_code']}_{normalize_key(raw_name)}"
+        clean_raw = raw_name.strip() or "Chưa xác định"
+        adhoc_sid = f"ADHOC_{row_branch}_{row_pkd}_{normalize_key(clean_raw)}"
         if adhoc_sid in roster:
+            sid_memo[memo_key] = adhoc_sid
             return adhoc_sid
         if allow_create_adhoc:
             roster[adhoc_sid] = {
                 "saleman_id": adhoc_sid,
-                "branch_code": row["branch_code"],
-                "pkd_code": row["pkd_code"],
-                "saleman_name": raw_name,
+                "branch_code": row_branch,
+                "pkd_code": row_pkd,
+                "saleman_name": clean_raw,
                 "seniority": "—",
                 "plan": 0,
             }
+            sid_memo[memo_key] = adhoc_sid
             return adhoc_sid
+        sid_memo[memo_key] = None
         return None
 
     if contracts.empty:
         enriched = contracts.assign(matched_saleman_id=pd.Series(dtype=str))
     else:
-        matched_ids = [_resolve_sid(row, allow_create_adhoc=True) or "" for _, row in contracts.iterrows()]
+        matched_ids = [
+            _resolve_sid(
+                str(b).strip(),
+                str(p),
+                str(sk).strip(),
+                str(ek).strip(),
+                str(sr).strip() or "Chưa xác định",
+                True,
+            ) or ""
+            for b, p, sk, ek, sr in zip(
+                contracts["branch_code"],
+                contracts["pkd_code"],
+                contracts["saleman_key"],
+                contracts["emp_code_key"],
+                contracts["saleman_raw"],
+            )
+        ]
         enriched = contracts.copy()
         enriched["matched_saleman_id"] = matched_ids
 
@@ -418,7 +476,23 @@ def _match_salemen_contracts(
         prev_base = prev_contracts if prev_contracts is not None else contracts.iloc[0:0]
         prev_enriched = prev_base.assign(matched_saleman_id=pd.Series(dtype=str))
     else:
-        prev_ids = [_resolve_sid(row, allow_create_adhoc=False) or "" for _, row in prev_contracts.iterrows()]
+        prev_ids = [
+            _resolve_sid(
+                str(b).strip(),
+                str(p),
+                str(sk).strip(),
+                str(ek).strip(),
+                str(sr).strip() or "Chưa xác định",
+                False,
+            ) or ""
+            for b, p, sk, ek, sr in zip(
+                prev_contracts["branch_code"],
+                prev_contracts["pkd_code"],
+                prev_contracts["saleman_key"],
+                prev_contracts["emp_code_key"],
+                prev_contracts["saleman_raw"],
+            )
+        ]
         prev_enriched = prev_contracts.copy()
         prev_enriched["matched_saleman_id"] = prev_ids
 
@@ -901,19 +975,96 @@ def build_dashboard_payload(
     }
 
     # =========================================================================
-    # TAB 2: CHI TIẾT SALEMAN (5 TABLE)
+    # TAB 2: CHI TIẾT SALEMAN (5 TABLE) — Tổng hợp 1 pass thay vì cắt sub-DataFrame 500+ lần
     # =========================================================================
     sm_df, roster, prev_sm_df = _match_salemen_contracts(df, saleman_plan_df, plan_col, prev_contracts=prev_df)
-    sm_groups: Dict[str, pd.DataFrame] = {}
-    if not sm_df.empty:
-        for sid, grp in sm_df.groupby("matched_saleman_id"):
-            sm_groups[str(sid)] = grp
 
-    prev_sm_groups: Dict[str, pd.DataFrame] = {}
+    sm_curr_agg: Dict[str, Dict[str, Any]] = {}
+    if not sm_df.empty:
+        for (
+            sid,
+            is_onl,
+            is_nor,
+            is_trm,
+            d_str,
+            is_hcm,
+            p_code,
+            p_name,
+            prep_m,
+            inst_v,
+            prep_v,
+            pkg_n,
+        ) in zip(
+            sm_df["matched_saleman_id"],
+            sm_df["is_online"],
+            sm_df["is_normal"],
+            sm_df["is_terminated"],
+            sm_df["created_date_str"],
+            sm_df["is_hcm"],
+            sm_df["province_code"],
+            sm_df["province_name"],
+            sm_df["prepaid_months"],
+            sm_df["install_fee"],
+            sm_df["prepaid_amount"],
+            sm_df["package_name"],
+        ):
+            sid_s = str(sid)
+            bucket = sm_curr_agg.get(sid_s)
+            if bucket is None:
+                bucket = {
+                    "count": 0,
+                    "online": 0,
+                    "normal": 0,
+                    "terminated": 0,
+                    "daily": Counter(),
+                    "hcm": 0,
+                    "provinces": Counter(),
+                    "prepaid": Counter(),
+                    "install_fee": 0.0,
+                    "prepaid_amount": 0.0,
+                    "packages": Counter(),
+                }
+                sm_curr_agg[sid_s] = bucket
+            bucket["count"] += 1
+            if is_onl:
+                bucket["online"] += 1
+            if is_nor:
+                bucket["normal"] += 1
+            if is_trm:
+                bucket["terminated"] += 1
+            if d_str:
+                bucket["daily"][d_str] += 1
+            if is_hcm:
+                bucket["hcm"] += 1
+            else:
+                bucket["provinces"][(p_code, p_name)] += 1
+            bucket["prepaid"][str(int(prep_m))] += 1
+            bucket["install_fee"] += float(inst_v)
+            bucket["prepaid_amount"] += float(prep_v)
+            bucket["packages"][pkg_n] += 1
+
+    sm_prev_agg: Dict[str, Dict[str, Any]] = {}
     if not prev_sm_df.empty:
-        for sid, grp in prev_sm_df.groupby("matched_saleman_id"):
-            if str(sid):
-                prev_sm_groups[str(sid)] = grp
+        for sid, is_hcm, prep_m, inst_v, prep_v in zip(
+            prev_sm_df["matched_saleman_id"],
+            prev_sm_df["is_hcm"],
+            prev_sm_df["prepaid_months"],
+            prev_sm_df["install_fee"],
+            prev_sm_df["prepaid_amount"],
+        ):
+            sid_s = str(sid)
+            if not sid_s:
+                continue
+            bucket = sm_prev_agg.get(sid_s)
+            if bucket is None:
+                bucket = {"count": 0, "prov": 0, "postpaid": 0, "revenue": 0.0}
+                sm_prev_agg[sid_s] = bucket
+            bucket["count"] += 1
+            if not is_hcm:
+                bucket["prov"] += 1
+            if int(prep_m) == 1:
+                bucket["postpaid"] += 1
+            bucket["revenue"] += float(inst_v) + float(prep_v)
 
     sorted_roster = [
         sm
@@ -946,22 +1097,19 @@ def build_dashboard_payload(
 
     for sm in sorted_roster:
         sid = sm["saleman_id"]
-        grp = sm_groups.get(sid, sm_df.iloc[0:0])
-        prev_grp = prev_sm_groups.get(sid, prev_sm_df.iloc[0:0])
+        c_agg = sm_curr_agg.get(sid)
+        p_agg = sm_prev_agg.get(sid)
+
         plan_val = int(sm["plan"])
         sm_plan_total += plan_val
-        total_pttb = int(len(grp))
-        prev_total_pttb = int(len(prev_grp))
-        online_cnt = int(grp["is_online"].sum()) if total_pttb else 0
-        normal_cnt = int(grp["is_normal"].sum()) if total_pttb else 0
-        term_cnt = int(grp["is_terminated"].sum()) if total_pttb else 0
+        total_pttb = int(c_agg["count"]) if c_agg else 0
+        prev_total_pttb = int(p_agg["count"]) if p_agg else 0
+        online_cnt = int(c_agg["online"]) if c_agg else 0
+        normal_cnt = int(c_agg["normal"]) if c_agg else 0
+        term_cnt = int(c_agg["terminated"]) if c_agg else 0
         comp_rate = _safe_pct(normal_cnt, plan_val)
 
-        daily_counts = {d: 0 for d in date_columns}
-        if total_pttb:
-            for d_str, cnt in grp["created_date_str"].value_counts().items():
-                if d_str in daily_counts:
-                    daily_counts[d_str] = int(cnt)
+        daily_counts = {d: (c_agg["daily"].get(d, 0) if c_agg else 0) for d in date_columns}
 
         # Table 1: PTTB từng saleman (+ So sánh cùng kỳ)
         sm_t1_rows.append(
@@ -984,9 +1132,16 @@ def build_dashboard_payload(
         )
 
         # Table 2: Bán HCM vs Bán tỉnh (+ % Tỉnh cùng kỳ)
-        hcm_cnt, prov_cnt, top_prov, all_provs = _build_province_breakdown(grp, dataset.province_map)
+        hcm_cnt = int(c_agg["hcm"]) if c_agg else 0
+        all_provs = (
+            [{"code": code, "name": name, "count": cnt} for (code, name), cnt in c_agg["provinces"].most_common()]
+            if c_agg
+            else []
+        )
+        prov_cnt = sum(p["count"] for p in all_provs)
+        top_prov = all_provs[0] if all_provs else None
         prov_pct = _safe_pct(prov_cnt, total_pttb)
-        prev_prov_cnt = int((~prev_grp["is_hcm"]).sum()) if prev_total_pttb else 0
+        prev_prov_cnt = int(p_agg["prov"]) if p_agg else 0
         prev_prov_pct = _safe_pct(prev_prov_cnt, prev_total_pttb) if prev_total_pttb else None
         sm_t2_rows.append(
             {
@@ -1007,16 +1162,11 @@ def build_dashboard_payload(
         )
 
         # Table 3: Trả trước / Trả sau (+ % Trả sau cùng kỳ)
-        months_map = {str(m): 0 for m in prepaid_columns}
-        if total_pttb:
-            for m_val, cnt in grp["prepaid_months"].value_counts().items():
-                km = str(int(m_val))
-                if km in months_map:
-                    months_map[km] = int(cnt)
+        months_map = {str(m): (c_agg["prepaid"].get(str(m), 0) if c_agg else 0) for m in prepaid_columns}
         postpaid_cnt = months_map.get("1", 0)
         prepaid_cnt = total_pttb - postpaid_cnt
         postpaid_pct = _safe_pct(postpaid_cnt, total_pttb)
-        prev_postpaid_cnt = int((prev_grp["prepaid_months"] == 1).sum()) if prev_total_pttb else 0
+        prev_postpaid_cnt = int(p_agg["postpaid"]) if p_agg else 0
         prev_postpaid_pct = _safe_pct(prev_postpaid_cnt, prev_total_pttb) if prev_total_pttb else None
         sm_t3_rows.append(
             {
@@ -1036,14 +1186,10 @@ def build_dashboard_payload(
         )
 
         # Table 4: Doanh thu (+ Tổng doanh thu cùng kỳ)
-        inst_fee = float(grp["install_fee"].sum()) if total_pttb else 0.0
-        prep_amt = float(grp["prepaid_amount"].sum()) if total_pttb else 0.0
+        inst_fee = float(c_agg["install_fee"]) if c_agg else 0.0
+        prep_amt = float(c_agg["prepaid_amount"]) if c_agg else 0.0
         tot_rev = inst_fee + prep_amt
-        prev_rev = (
-            float(prev_grp["install_fee"].sum()) + float(prev_grp["prepaid_amount"].sum())
-            if prev_total_pttb
-            else 0.0
-        )
+        prev_rev = float(p_agg["revenue"]) if p_agg else 0.0
         sm_t4_rows.append(
             {
                 "branch_code": sm["branch_code"],
@@ -1062,8 +1208,8 @@ def build_dashboard_payload(
 
         # Table 5: Theo gói dịch vụ
         pkg_map = {pkg: 0 for pkg in package_columns}
-        if total_pttb:
-            for pkg_name, cnt in grp["package_name"].value_counts().items():
+        if c_agg:
+            for pkg_name, cnt in c_agg["packages"].items():
                 if pkg_name in pkg_map:
                     c_int = int(cnt)
                     pkg_map[pkg_name] = c_int
