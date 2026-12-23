@@ -2,7 +2,7 @@
 
 {% block content %}
 <div
-  x-data='businessDashboard({ is_admin: {{ "true" if initial_is_admin else "false" }}, username: {{ initial_admin_username | tojson }} })'
+  x-data='businessDashboard({ is_admin: {{ "true" if initial_is_admin else "false" }}, username: {{ initial_admin_username | tojson }}, cn2026_unlocked: {{ "true" if initial_cn2026_unlocked else "false" }} })'
   x-init="init()"
   class="min-h-screen"
 >

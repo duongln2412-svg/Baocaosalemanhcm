@@ -1367,3 +1367,70 @@ def test_ttl_cache_single_flight_prevents_duplicate_loads():
 
     assert call_count == 1
     assert results == ["dataset-v1"] * 5
+
+
+def test_cn2026_password_gate_and_export_protection(monkeypatch):
+    """Kiểm tra cổng mật khẩu cho Tab Kết Quả CN 2026: khóa mặc định, sai pass 401, đúng pass mở khóa & xuất Excel."""
+    from app.main import app
+    from app.routers import api as api_router
+    from app.routers import pages as pages_router
+
+    test_settings = Settings(
+        data_source_mode="demo",
+        admin_username="admin",
+        admin_password="AdminTestPassword!",
+        cn2026_access_password="SecretCN2026Password!",
+        session_secret="cn2026-test-secret",
+    )
+    demo_ds = GoogleSheetsLoader(test_settings)._load_demo([])
+    monkeypatch.setattr(api_router, "_settings", test_settings)
+    monkeypatch.setattr(api_router, "get_dataset", lambda force_refresh=False: demo_ds)
+    monkeypatch.setattr(pages_router, "get_settings", lambda: test_settings)
+
+    client = TestClient(app)
+
+    # 1. Chưa nhập mật khẩu -> cn2026 bị khóa trên /api/auth/cn2026, /api/dashboard và HTML
+    assert client.get("/api/auth/cn2026").json() == {"unlocked": False}
+    dash_locked = client.get("/api/dashboard?product=INT").json()
+    assert dash_locked["cn2026"] == {"locked": True}
+    html_locked = client.get("/").text
+    assert "cn2026_unlocked: false" in html_locked
+
+    # 2. Nhập sai mật khẩu -> 401
+    bad = client.post("/api/auth/cn2026/unlock", json={"password": "wrong-password"})
+    assert bad.status_code == 401
+    assert client.get("/api/auth/cn2026").json() == {"unlocked": False}
+
+    # 3. Admin đã đăng nhập nhưng chưa mở khóa CN 2026 -> bị chặn 403 khi xuất cn2026_* và table=all bỏ qua CN26_*
+    assert (
+        client.post("/api/auth/login", json={"username": "admin", "password": "AdminTestPassword!"}).status_code
+        == 200
+    )
+    assert client.get("/api/export/excel?table=cn2026_all&product=INT").status_code == 403
+    assert client.get("/api/export/csv?table=cn2026_table1&product=INT").status_code == 403
+    exp_all_locked = client.get("/api/export/excel?table=all&product=INT")
+    assert exp_all_locked.status_code == 200
+    wb_locked = openpyxl.load_workbook(io.BytesIO(exp_all_locked.content))
+    assert not any(name.startswith("CN26_") for name in wb_locked.sheetnames)
+
+    # 4. Nhập đúng mật khẩu CN 2026 -> 200, mở khóa xem /api/dashboard, HTML và xuất Excel cn2026_all
+    ok = client.post("/api/auth/cn2026/unlock", json={"password": "SecretCN2026Password!"})
+    assert ok.status_code == 200
+    assert ok.json() == {"unlocked": True}
+    assert client.get("/api/auth/cn2026").json() == {"unlocked": True}
+
+    dash_unlocked = client.get("/api/dashboard?product=INT").json()
+    assert dash_unlocked["cn2026"].get("locked") is not True
+    assert "table1" in dash_unlocked["cn2026"]
+    assert "cn2026_unlocked: true" in client.get("/").text
+
+    exp_cn_ok = client.get("/api/export/excel?table=cn2026_all&product=INT")
+    assert exp_cn_ok.status_code == 200
+    wb_ok = openpyxl.load_workbook(io.BytesIO(exp_cn_ok.content))
+    assert "CN26_1_GrossINT" in wb_ok.sheetnames
+
+    # 5. Khóa lại -> trở về trạng thái bị khóa
+    lock_resp = client.post("/api/auth/cn2026/lock")
+    assert lock_resp.status_code == 200
+    assert lock_resp.json() == {"unlocked": False}
+    assert client.get("/api/dashboard?product=INT").json()["cn2026"] == {"locked": True}

@@ -59,7 +59,20 @@
         </svg>
       </span>
       <div class="flex-1 min-w-0">
-        <div class="truncate">Kết Quả CN 2026</div>
+        <div class="flex items-center gap-1.5">
+          <span class="truncate">Kết Quả CN 2026</span>
+          <svg
+            x-show="!cn2026Unlocked"
+            class="h-3.5 w-3.5 shrink-0 text-amber-300"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            stroke-width="2"
+            title="Cần mật khẩu truy cập"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+          </svg>
+        </div>
         <div class="text-[11px] font-normal text-blue-200/70">4 bảng KH/TH & biểu đồ CNQL</div>
       </div>
     </button>

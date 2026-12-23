@@ -242,8 +242,8 @@
           <span x-text="refreshing ? 'Đang tải lại Sheets...' : 'Làm mới dữ liệu'"></span>
         </button>
 
-        <!-- Nút Xuất Excel tổng hợp (chỉ hiển thị với Admin) -->
-        <template x-if="auth.is_admin">
+        <!-- Nút Xuất Excel tổng hợp (chỉ hiển thị với Admin, và yêu cầu đã mở khóa nếu đang ở Tab CN 2026) -->
+        <template x-if="auth.is_admin && (activeTab !== 'cn2026' || cn2026Unlocked)">
           <button
             type="button"
             @click="exportFile('excel', activeTab === 'pkd' ? 'pkd_all' : (activeTab === 'saleman' ? 'sm_all' : 'cn2026_all'))"

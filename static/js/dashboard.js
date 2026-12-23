@@ -20,6 +20,13 @@ function businessDashboard(initialAuth = {}) {
     showPassword: false,
     loginForm: { username: 'admin', password: '' },
 
+    // Quyền truy cập Tab Kết Quả CN 2026 (bảo vệ bằng mật khẩu riêng)
+    cn2026Unlocked: Boolean(initialAuth.cn2026_unlocked),
+    cn2026Password: '',
+    cn2026ShowPassword: false,
+    cn2026UnlockLoading: false,
+    cn2026UnlockError: '',
+
     // Điều hướng & UI state
     activeTab: 'cn2026',
     sidebarOpen: false,
@@ -287,6 +294,45 @@ function businessDashboard(initialAuth = {}) {
       this.showToast('Đã đăng xuất về chế độ Người xem.');
     },
 
+    async unlockCn2026() {
+      this.cn2026UnlockLoading = true;
+      this.cn2026UnlockError = '';
+      try {
+        const res = await fetch('/api/auth/cn2026/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: this.cn2026Password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || 'Mật khẩu không chính xác.');
+        }
+        this.cn2026Unlocked = true;
+        this.cn2026Password = '';
+        await this.fetchDashboard();
+        this.showToast('Đã mở khóa quyền xem Tab Kết Quả CN 2026.');
+      } catch (err) {
+        this.cn2026UnlockError = err.message || 'Mật khẩu không chính xác.';
+      } finally {
+        this.cn2026UnlockLoading = false;
+      }
+    },
+
+    async lockCn2026() {
+      try {
+        await fetch('/api/auth/cn2026/lock', { method: 'POST' });
+      } catch (_) {
+        // Bỏ qua lỗi mạng khi khóa tab
+      }
+      this.cn2026Unlocked = false;
+      this.cn2026Password = '';
+      this.cn2026UnlockError = '';
+      this.cn2026Data = { locked: true };
+      this.destroyChart('cn2026Table1');
+      this.destroyChart('cnql2026');
+      this.showToast('Đã khóa quyền xem Tab Kết Quả CN 2026.');
+    },
+
     async loadMeta() {
       try {
         const res = await fetch('/api/meta');
@@ -348,6 +394,13 @@ function businessDashboard(initialAuth = {}) {
         this.pkdTables = data.pkd_tables || {};
         this.salemanTables = data.saleman_tables || {};
         this.cn2026Data = data.cn2026 || {};
+        if (this.cn2026Data && this.cn2026Data.locked) {
+          this.cn2026Unlocked = false;
+          this.destroyChart('cn2026Table1');
+          this.destroyChart('cnql2026');
+        } else if (this.cn2026Data && (this.cn2026Data.table1 || this.cn2026Data.product)) {
+          this.cn2026Unlocked = true;
+        }
         const validBranchCodes = (this.cn2026Data?.table5_chart?.rows || []).map((r) => r.branch_code);
         if (this.cn2026ChartBranch !== 'ALL' && !validBranchCodes.includes(this.cn2026ChartBranch)) {
           this.cn2026ChartBranch = 'ALL';
@@ -826,7 +879,7 @@ function businessDashboard(initialAuth = {}) {
           this.renderContractStatusChart();
         } else if (this.activeTab === 'saleman') {
           this.renderTopSalemenChart();
-        } else if (this.activeTab === 'cn2026') {
+        } else if (this.activeTab === 'cn2026' && this.cn2026Unlocked) {
           this.renderCn2026Table1LineChart();
           this.renderCnqlChart();
         }
@@ -835,8 +888,11 @@ function businessDashboard(initialAuth = {}) {
       draw();
       // Đảm bảo Chart.js tính đúng kích thước sau khi Alpine x-transition & x-if hoàn tất
       setTimeout(() => {
-        if (this.activeTab === 'cn2026' && !_chartInstances.cn2026Table1) {
+        if (this.activeTab === 'cn2026' && this.cn2026Unlocked && !_chartInstances.cn2026Table1) {
           this.renderCn2026Table1LineChart();
+        }
+        if (this.activeTab === 'cn2026' && this.cn2026Unlocked && this.filters.product !== 'FPL' && !_chartInstances.cnql2026) {
+          this.renderCnqlChart();
         }
         Object.values(_chartInstances).forEach((inst) => {
           if (inst && typeof inst.resize === 'function') inst.resize();

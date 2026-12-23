@@ -13,6 +13,8 @@ from app.config import get_settings
 from app.models.schemas import (
     AdminLoginRequest,
     AuthStatusResponse,
+    Cn2026AuthResponse,
+    Cn2026UnlockRequest,
     DashboardMeta,
     DashboardPayload,
     DateBasisType,
@@ -26,9 +28,13 @@ from app.services.analytics import build_dashboard_payload, build_meta, build_st
 from app.services.auth import (
     ADMIN_COOKIE_NAME,
     ADMIN_SESSION_TTL_SECONDS,
+    CN2026_COOKIE_NAME,
     create_admin_session_token,
+    create_cn2026_session_token,
     get_current_admin,
+    has_cn2026_access,
     verify_admin_credentials,
+    verify_cn2026_password,
 )
 from app.services.cache import TTLCache
 from app.services.exporter import export_csv_bytes, export_excel_bytes
@@ -69,6 +75,7 @@ def api_meta() -> DashboardMeta:
 
 @router.get("/dashboard", response_model=DashboardPayload)
 def api_dashboard(
+    request: Request,
     product: ProductType = Query(default="INT", description="Sản phẩm: INT hoặc FPL"),
     date_basis: DateBasisType = Query(
         default="created",
@@ -80,7 +87,7 @@ def api_dashboard(
 ) -> DashboardPayload:
     """Trả về toàn bộ KPI, 4 bảng Tab Phòng KD, 5 bảng Tab Saleman và biểu đồ theo bộ lọc."""
     dataset = get_dataset(force_refresh=False)
-    return build_dashboard_payload(
+    payload = build_dashboard_payload(
         dataset=dataset,
         product=product,
         branches=_parse_branches(branches),
@@ -89,6 +96,9 @@ def api_dashboard(
         cache_ttl_seconds=_cache.ttl_seconds,
         date_basis=date_basis,
     )
+    if not has_cn2026_access(request, settings=_settings):
+        payload.cn2026 = {"locked": True}
+    return payload
 
 
 @router.post("/refresh", response_model=DashboardMeta)
@@ -111,6 +121,7 @@ def _require_admin(request: Request) -> str:
 
 @router.get("/export/excel")
 def api_export_excel(
+    request: Request,
     table: str = Query(default="all", description="Mã bảng cần xuất hoặc 'all'"),
     product: ProductType = Query(default="INT"),
     date_basis: DateBasisType = Query(default="created"),
@@ -120,6 +131,12 @@ def api_export_excel(
     _admin: str = Depends(_require_admin),
 ) -> Response:
     """Xuất file Excel (.xlsx) theo đúng bộ lọc đang áp dụng (chỉ dành cho Admin)."""
+    cn_unlocked = has_cn2026_access(request, settings=_settings)
+    if table.startswith("cn2026") and not cn_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Vui lòng nhập mật khẩu mở khóa Tab Kết Quả CN 2026 trước khi xuất dữ liệu.",
+        )
     dataset = get_dataset(force_refresh=False)
     payload = build_dashboard_payload(
         dataset=dataset,
@@ -130,6 +147,8 @@ def api_export_excel(
         cache_ttl_seconds=_cache.ttl_seconds,
         date_basis=date_basis,
     )
+    if not cn_unlocked:
+        payload.cn2026 = {"locked": True}
     try:
         content = export_excel_bytes(payload, table_key=table)
     except ValueError as exc:
@@ -145,6 +164,7 @@ def api_export_excel(
 
 @router.get("/export/csv")
 def api_export_csv(
+    request: Request,
     table: str = Query(..., description="Mã bảng cần xuất CSV (VD: pkd_table1, sm_table5)"),
     product: ProductType = Query(default="INT"),
     date_basis: DateBasisType = Query(default="created"),
@@ -154,6 +174,11 @@ def api_export_csv(
     _admin: str = Depends(_require_admin),
 ) -> Response:
     """Xuất file CSV (UTF-8 BOM) cho một bảng cụ thể (chỉ dành cho Admin)."""
+    if table.startswith("cn2026") and not has_cn2026_access(request, settings=_settings):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Vui lòng nhập mật khẩu mở khóa Tab Kết Quả CN 2026 trước khi xuất dữ liệu.",
+        )
     dataset = get_dataset(force_refresh=False)
     payload = build_dashboard_payload(
         dataset=dataset,
@@ -220,6 +245,48 @@ def api_auth_logout(response: Response) -> AuthStatusResponse:
     """Đăng xuất quyền Quản trị viên, chuyển về chế độ Người xem."""
     response.delete_cookie(key=ADMIN_COOKIE_NAME, path="/")
     return AuthStatusResponse(is_admin=False, role="viewer", username=None)
+
+
+@router.get("/auth/cn2026", response_model=Cn2026AuthResponse)
+def api_cn2026_status(request: Request) -> Cn2026AuthResponse:
+    """Kiểm tra người dùng đã mở khóa Tab Kết Quả CN 2026 hay chưa."""
+    return Cn2026AuthResponse(unlocked=has_cn2026_access(request, settings=_settings))
+
+
+@router.post("/auth/cn2026/unlock", response_model=Cn2026AuthResponse)
+def api_cn2026_unlock(
+    body: Cn2026UnlockRequest,
+    request: Request,
+    response: Response,
+) -> Cn2026AuthResponse:
+    """Xác thực mật khẩu mở khóa Tab Kết Quả CN 2026 và cấp HttpOnly cookie."""
+    if not verify_cn2026_password(_settings, body.password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sai mật khẩu truy cập Tab Kết Quả CN 2026.",
+        )
+    token = create_cn2026_session_token(_settings)
+    is_https = (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    response.set_cookie(
+        key=CN2026_COOKIE_NAME,
+        value=token,
+        max_age=ADMIN_SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        path="/",
+    )
+    return Cn2026AuthResponse(unlocked=True)
+
+
+@router.post("/auth/cn2026/lock", response_model=Cn2026AuthResponse)
+def api_cn2026_lock(response: Response) -> Cn2026AuthResponse:
+    """Khóa lại quyền xem Tab Kết Quả CN 2026."""
+    response.delete_cookie(key=CN2026_COOKIE_NAME, path="/")
+    return Cn2026AuthResponse(unlocked=False)
 
 
 @router.post("/upload", response_model=UploadBatchResponse)

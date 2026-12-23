@@ -596,8 +596,12 @@ def export_excel_bytes(payload: DashboardPayload, table_key: str = "all") -> byt
     wb.remove(default_sheet)
 
     is_fpl = str(payload.product).upper() == "FPL"
+    cn_locked = bool((payload.cn2026 or {}).get("locked"))
     if table_key == "all":
-        keys = ALL_TABLE_KEYS[:12] if is_fpl else ALL_TABLE_KEYS
+        if cn_locked:
+            keys = ALL_TABLE_KEYS[:9]
+        else:
+            keys = ALL_TABLE_KEYS[:12] if is_fpl else ALL_TABLE_KEYS
     elif table_key == "pkd_all":
         keys = ALL_TABLE_KEYS[:4]
     elif table_key == "sm_all":

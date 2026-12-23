@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     # Phân quyền Quản trị viên (Admin) cho chức năng Upload / Cập nhật dữ liệu
     admin_username: str = Field(default="admin")
     admin_password: str = Field(default="Admin@2026")
+    cn2026_access_password: str = Field(default="CN2026@HCM")
     session_secret: str = Field(default="")
 
     # Tùy chọn lưu bộ đếm lượt xem tập trung qua Upstash Redis / Vercel KV REST API

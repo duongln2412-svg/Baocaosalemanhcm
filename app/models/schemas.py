@@ -78,6 +78,18 @@ class AuthStatusResponse(BaseModel):
     username: Optional[str] = None
 
 
+class Cn2026UnlockRequest(BaseModel):
+    """Yêu cầu mở khóa quyền xem Tab Kết Quả CN 2026 bằng mật khẩu."""
+
+    password: str = Field(..., min_length=1)
+
+
+class Cn2026AuthResponse(BaseModel):
+    """Trạng thái quyền xem Tab Kết Quả CN 2026."""
+
+    unlocked: bool = False
+
+
 class ViewHeartbeatRequest(BaseModel):
     """Tín hiệu giữ phiên đang xem trang (heartbeat) từ trình duyệt."""
 

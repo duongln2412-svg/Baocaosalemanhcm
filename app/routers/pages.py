@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from app.config import get_settings
-from app.services.auth import get_current_admin
+from app.services.auth import get_current_admin, has_cn2026_access
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -47,6 +47,7 @@ def dashboard_home(request: Request) -> HTMLResponse:
             "cache_ttl_minutes": max(1, settings.cache_ttl_seconds // 60),
             "initial_is_admin": bool(admin_user),
             "initial_admin_username": admin_user or "",
+            "initial_cn2026_unlocked": has_cn2026_access(request, settings=settings),
             "asset_version": _ASSET_VERSION,
         },
     )
