@@ -33,17 +33,17 @@
       </div>
     </div>
 
-    <!-- Phải: Biểu đồ tròn Cơ cấu tình trạng HĐ -->
+    <!-- Phải: Biểu đồ tròn Cơ cấu Đối tượng KH -->
     <div @mousemove="trackSpotlight($event)" class="spotlight-card rounded-2xl border border-slate-200/80 bg-white p-5 shadow-card xl:col-span-4">
       <div class="mb-3 flex items-center justify-between">
         <div>
-          <h3 class="text-sm font-bold text-brand-900">Cơ cấu tình trạng HĐ</h3>
-          <p class="text-xs text-slate-500">HĐ Đã Online / Bình thường / Đã chấm dứt</p>
+          <h3 class="text-sm font-bold text-brand-900">Cơ cấu Đối tượng KH</h3>
+          <p class="text-xs text-slate-500">Theo cột Đối tượng KH</p>
         </div>
         <span class="rounded-lg bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700" x-text="filters.product"></span>
       </div>
       <div class="relative h-64 w-full">
-        <canvas id="chartContractStatus"></canvas>
+        <canvas id="chartCustomerType"></canvas>
       </div>
     </div>
   </section>

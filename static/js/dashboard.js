@@ -876,7 +876,7 @@ function businessDashboard(initialAuth = {}) {
         if (this.activeTab === 'pkd') {
           this.renderDailyLineChart();
           this.renderHcmProvinceChart();
-          this.renderContractStatusChart();
+          this.renderCustomerTypeChart();
         } else if (this.activeTab === 'saleman') {
           this.renderTopSalemenChart();
         } else if (this.activeTab === 'cn2026' && this.cn2026Unlocked) {
@@ -1005,15 +1005,20 @@ function businessDashboard(initialAuth = {}) {
       });
     },
 
-    renderContractStatusChart() {
-      const ctx = document.getElementById('chartContractStatus');
-      if (!ctx || !this.chartsData.contract_status_pie) return;
-      this.destroyChart('contractStatusPie');
-      const d = this.chartsData.contract_status_pie;
+    renderCustomerTypeChart() {
+      const ctx = document.getElementById('chartCustomerType');
+      const d = this.chartsData.customer_type_pie;
+      if (!ctx || !d) return;
+      this.destroyChart('customerTypePie');
       const labels = Array.from(d.labels || []);
       const values = Array.from(d.values || []).map((v) => Number(v || 0));
       const total = values.reduce((a, b) => a + b, 0);
-      _chartInstances.contractStatusPie = new Chart(ctx, {
+      const palette = [
+        '#0F2A5F', '#0284C7', '#16A34A', '#F97316',
+        '#9333EA', '#E11D48', '#0D9488', '#CA8A04',
+        '#4F46E5', '#DB2777', '#059669', '#64748B',
+      ];
+      _chartInstances.customerTypePie = new Chart(ctx, {
         type: 'pie',
         data: {
           labels: labels.map((lbl, idx) => {
@@ -1023,7 +1028,7 @@ function businessDashboard(initialAuth = {}) {
           datasets: [
             {
               data: values,
-              backgroundColor: ['#0284C7', '#16A34A', '#E11D48'],
+              backgroundColor: labels.map((_, i) => palette[i % palette.length]),
               hoverOffset: 8,
               borderWidth: 2,
               borderColor: '#FFFFFF',
@@ -1034,7 +1039,7 @@ function businessDashboard(initialAuth = {}) {
           responsive: true,
           maintainAspectRatio: false,
           plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+            legend: { position: 'bottom', labels: { boxWidth: 10, padding: 8, font: { size: 10 } } },
             tooltip: {
               callbacks: {
                 label: (item) => {

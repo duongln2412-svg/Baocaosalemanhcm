@@ -447,11 +447,13 @@ def normalize_contracts_df(
         "Tiền hòa mạng": ["Tiền hòa mạng", "Phí hòa mạng", "Tien hoa mang"],
         "Số tháng trả trước": ["Số tháng trả trước", "Tháng trả trước", "So thang tra truoc"],
         "Số tiền trả trước": ["Số tiền trả trước", "Tiền trả trước", "So tien tra truoc"],
+        "Đối tượng KH": ["Đối tượng KH", "Doi tuong KH", "Đối tượng khách hàng", "Customer Type"],
     }
 
     missing_cols: List[str] = []
     # Data FPL không có 2 cột tiền hòa mạng / tiền trả trước trên Google Sheet thực tế
     optional_for_fpl = {"Tiền hòa mạng", "Số tiền trả trước"}
+    optional_all = {"Đối tượng KH"}
     for canonical, aliases in canonical_aliases.items():
         if canonical not in df.columns:
             found = find_column(df, aliases)
@@ -459,7 +461,7 @@ def normalize_contracts_df(
                 df[canonical] = df[found]
             else:
                 df[canonical] = ""
-                if not (product_label == "FPL" and canonical in optional_for_fpl):
+                if canonical not in optional_all and not (product_label == "FPL" and canonical in optional_for_fpl):
                     missing_cols.append(canonical)
 
     if missing_cols:
@@ -505,6 +507,12 @@ def normalize_contracts_df(
 
     df["cnql_code"] = _map_unique(df["CN Quản lý"], normalize_code)
     df["package_name"] = df["Gói dịch vụ"].astype(str).str.strip().replace("", "Chưa phân loại")
+    df["customer_type"] = (
+        df["Đối tượng KH"]
+        .astype(str)
+        .str.strip()
+        .replace({"": "Chưa xác định", "nan": "Chưa xác định", "None": "Chưa xác định"})
+    )
 
     # Chuẩn hóa ngày (dd/mm/yyyy)
     df["created_dt"] = parse_vn_date_series(df["Ngày tạo HĐ"])

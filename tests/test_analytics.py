@@ -1434,3 +1434,51 @@ def test_cn2026_password_gate_and_export_protection(monkeypatch):
     assert lock_resp.status_code == 200
     assert lock_resp.json() == {"unlocked": False}
     assert client.get("/api/dashboard?product=INT").json()["cn2026"] == {"locked": True}
+
+
+def test_customer_type_pie_chart_from_doi_tuong_kh():
+    """Kiểm tra biểu đồ tròn Cơ cấu Đối tượng KH lấy đúng dữ liệu từ cột 'Đối tượng KH' (hỗ trợ cả NFD Unicode)."""
+    plan_df = normalize_plan_summary(
+        pd.DataFrame([{"Chi nhánh": "SG01", "Phòng Kinh Doanh": "SG01B1", "Kế hoạch INT": "10", "Kế hoạch FPL": "10"}])
+    )
+    # Dùng đúng chuỗi NFD 'Đối tượng KH' như trên Google Sheet thực tế
+    contracts = normalize_contracts_df(
+        pd.DataFrame(
+            [
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "SG01B1",
+                    "Hợp đồng": "KH_1", "Tình trạng": "Bình thường", "Ngày tạo HĐ": "12/1/2026",
+                    "Đối tượng KH": "Đối tượng khác",
+                },
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "SG01B1",
+                    "Hợp đồng": "KH_2", "Tình trạng": "Bình thường", "Ngày tạo HĐ": "12/1/2026",
+                    "Đối tượng KH": "Đối tượng khác",
+                },
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "SG01B1",
+                    "Hợp đồng": "KH_3", "Tình trạng": "Bình thường", "Ngày tạo HĐ": "12/2/2026",
+                    "Đối tượng KH": "KH Phú Mỹ Hưng",
+                },
+                {
+                    "CN Quản lý": "HCM_01", "CN Bán": "HCM_01", "Phòng kinh doanh": "SG01B1",
+                    "Hợp đồng": "KH_4", "Tình trạng": "Bình thường", "Ngày tạo HĐ": "12/2/2026",
+                    "Đối tượng KH": "",
+                },
+            ]
+        ),
+        "INT",
+        [],
+    )
+    ds = LoadedDataset(
+        plan_summary=plan_df,
+        saleman_plan=normalize_saleman_plan(pd.DataFrame()),
+        sales_int=contracts,
+        sales_fpl=contracts.iloc[0:0],
+        province_map={},
+        mode="test",
+    )
+    payload = build_dashboard_payload(ds, product="INT", date_from=date(2026, 12, 1), date_to=date(2026, 12, 3))
+    pie = payload.charts["customer_type_pie"]
+    assert pie["labels"] == ["Đối tượng khác", "KH Phú Mỹ Hưng", "Chưa xác định"]
+    assert pie["values"] == [2, 1, 1]

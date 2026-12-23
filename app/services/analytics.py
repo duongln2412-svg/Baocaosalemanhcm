@@ -69,7 +69,7 @@ def _calc_pct_point_diff(current_pct: float, previous_pct: Optional[float]) -> O
 
 
 _EMPTY_ENRICHED_COLS = [
-    "branch_code", "pkd_code", "cnql_code", "package_name", "created_date_str",
+    "branch_code", "pkd_code", "cnql_code", "package_name", "customer_type", "created_date_str",
     "is_online", "is_normal", "is_terminated", "prepaid_months", "is_prepaid",
     "install_fee", "prepaid_amount", "total_revenue", "saleman_raw",
     "saleman_key", "emp_code_key", "is_hcm", "province_code", "province_name",
@@ -1389,6 +1389,13 @@ def build_dashboard_payload(
 
     top_salemen = sorted(sm_t1_rows, key=lambda r: (r["total_pttb"], r["normal_count"]), reverse=True)[:10]
 
+    customer_type_labels: List[str] = []
+    customer_type_values: List[int] = []
+    if grand_pttb and "customer_type" in df.columns:
+        ct_vc = df["customer_type"].fillna("Chưa xác định").astype(str).str.strip().replace("", "Chưa xác định").value_counts()
+        customer_type_labels = [str(k) for k in ct_vc.index.tolist()]
+        customer_type_values = [int(v) for v in ct_vc.values.tolist()]
+
     charts = {
         "branch_bar": {
             "labels": sorted_branch_keys,
@@ -1410,6 +1417,10 @@ def build_dashboard_payload(
         "contract_status_pie": {
             "labels": ["HĐ đã online", "HĐ bình thường", "HĐ đã chấm dứt"],
             "values": [grand_online, grand_normal, grand_term],
+        },
+        "customer_type_pie": {
+            "labels": customer_type_labels,
+            "values": customer_type_values,
         },
         "top_salemen_bar": {
             "labels": [r["saleman_name"] for r in top_salemen],
